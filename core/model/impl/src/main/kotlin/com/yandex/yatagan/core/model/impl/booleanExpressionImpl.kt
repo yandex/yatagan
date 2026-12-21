@@ -18,6 +18,7 @@ package com.yandex.yatagan.core.model.impl
 
 import com.yandex.yatagan.core.model.BooleanExpression
 import com.yandex.yatagan.core.model.ConditionModel
+import com.yandex.yatagan.core.model.impl.LogicNg.Companion.logicNg
 import com.yandex.yatagan.lang.scope.FactoryKey
 import com.yandex.yatagan.lang.scope.LexicalScope
 import com.yandex.yatagan.lang.scope.caching
@@ -56,7 +57,7 @@ internal class NotExpressionImpl private constructor(
 ) : BooleanExpressionInternal.Not, LexicalScope by underlying {
     override val formula: Formula
         // factory caches things itself, so no need to cache here
-        get() = underlying.formula.negate()
+        get() = logicNg.not(underlying.formula)
 
     override fun negate() = underlying
 
@@ -84,7 +85,7 @@ internal class AndExpressionImpl private constructor(
         }
         lhs.accept(flattenAnds)
         rhs.accept(flattenAnds)
-        LogicNg.formulaFactory.and(conjuncts.map(BooleanExpressionInternal::formula))
+        logicNg.and(conjuncts.map(BooleanExpressionInternal::formula))
     }
 
     override fun <R> accept(visitor: BooleanExpression.Visitor<R>) = visitor.visitAnd(this)
@@ -112,7 +113,7 @@ internal class OrExpressionImpl private constructor(
         }
         lhs.accept(flattenOrs)
         rhs.accept(flattenOrs)
-        LogicNg.formulaFactory.or(disjuncts.map(BooleanExpressionInternal::formula))
+        logicNg.or(disjuncts.map(BooleanExpressionInternal::formula))
     }
 
     override fun <R> accept(visitor: BooleanExpression.Visitor<R>) = visitor.visitOr(this)
@@ -130,7 +131,7 @@ internal abstract class VariableBaseImpl : ConditionModel, BooleanExpressionInte
         get() = this
 
     final override val formula: Formula by lazy {
-        LogicNg.formulaFactory.variable("${root.type}::${pathSource}")
+        logicNg.variable("${root.type}::${pathSource}")
     }
 
     final override fun <R> accept(visitor: BooleanExpression.Visitor<R>) = visitor.visitVariable(this)
