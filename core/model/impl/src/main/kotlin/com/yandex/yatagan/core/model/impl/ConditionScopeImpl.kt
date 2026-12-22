@@ -19,17 +19,18 @@ package com.yandex.yatagan.core.model.impl
 import com.yandex.yatagan.core.model.BooleanExpression
 import com.yandex.yatagan.core.model.ConditionModel
 import com.yandex.yatagan.core.model.ConditionScope
+import com.yandex.yatagan.core.model.impl.LogicNg.Companion.logicNg
 import com.yandex.yatagan.lang.scope.invoke
 
 internal class ConditionScopeImpl(
     override val expression: BooleanExpressionInternal,
 ) : ConditionScope.ExpressionScope {
     override fun isTautology(): Boolean {
-        return expression.formula.holds(LogicNg.tautologyPredicate)
+        return expression.logicNg.isTautology(expression.formula)
     }
 
     override fun isContradiction(): Boolean {
-        return expression.formula.holds(LogicNg.contradictionPredicate)
+        return expression.logicNg.isContradiction(expression.formula)
     }
 
     override fun allConditionModels(): List<ConditionModel> {
@@ -61,8 +62,9 @@ internal class ConditionScopeImpl(
             is ConditionScope.ExpressionScope -> {
                 val anotherExpression = another.expression as BooleanExpressionInternal
                 expression == anotherExpression ||
-                        LogicNg.formulaFactory.implication(expression.formula, anotherExpression.formula)
-                            .holds(LogicNg.tautologyPredicate)
+                        with(expression.logicNg) {
+                            isTautology(implication(expression.formula, anotherExpression.formula))
+                        }
             }
         }
     }
