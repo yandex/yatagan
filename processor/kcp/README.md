@@ -57,9 +57,9 @@ Everything the shared `:testing:tests` corpus covers, at parity with KSP for Kot
 5. **Options plumbing** — the Gradle plugin passes no options of its own; `yatagan.*` options are
    passed as compiler plugin options (see below). Honored: `yatagan.enableStrictMode`,
    `yatagan.usePlainOutput`, `yatagan.maxIssueEncounterPaths`, `yatagan.threadCheckerClassName`,
-   `yatagan.experimental.allConditionsLazy`, `yatagan.experimental.omitProvisionNullChecks`.
-   Ignored: `yatagan.experimental.maxSlotsPerSwitch` (the IR emitter has its own dispatch design) and
-   `yatagan.experimental.enableDaggerCompatibility` (see gap 4).
+   `yatagan.experimental.allConditionsLazy`, `yatagan.experimental.omitProvisionNullChecks`,
+   `yatagan.experimental.maxSlotsPerSwitch`.
+   Ignored: `yatagan.experimental.enableDaggerCompatibility` (see gap 4).
 6. **No source locations on messages** — validation errors print the graph path, but are not anchored
    to file:line.
 7. **Compiler version coupling** — `processor-kcp` is built against the Kotlin compiler API of the

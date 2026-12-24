@@ -104,6 +104,7 @@ internal class YataganIrGenerationExtension(
                     options = IrComponentEmitter.Options(
                         enableProvisionNullChecks = validation.enableProvisionNullChecks,
                         threadChecker = candidate.threadChecker,
+                        maxSlotsPerSwitch = validation.maxSlotsPerSwitch,
                     ),
                 ).prepare()
             } catch (e: UnsupportedIrGraphException) {

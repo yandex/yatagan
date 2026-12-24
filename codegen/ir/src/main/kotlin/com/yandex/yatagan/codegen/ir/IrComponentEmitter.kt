@@ -37,7 +37,14 @@ class IrComponentEmitter(
     class Options(
         val enableProvisionNullChecks: Boolean = true,
         val threadChecker: ThreadChecker? = null,
-    )
+        val maxSlotsPerSwitch: Int = -1,
+    ) {
+        init {
+            require(maxSlotsPerSwitch > 1 || maxSlotsPerSwitch == -1) {
+                "maxSlotsPerSwitch should be at least 2 or -1 (infinity)"
+            }
+        }
+    }
 
     /**
      * Checks the complete graph and returns a prepared emission that can be executed later.

@@ -124,6 +124,15 @@ internal class RuntimeSymbols(
     val synchronizedAnnotationConstructor: IrConstructorSymbol by lazy {
         classSymbol("kotlin.jvm.Synchronized").owner.constructors.single().symbol
     }
+    val intDiv: IrSimpleFunctionSymbol by lazy { intOperator("div") }
+    val intRem: IrSimpleFunctionSymbol by lazy { intOperator("rem") }
+
+    private fun intOperator(name: String): IrSimpleFunctionSymbol =
+        pluginContext.irBuiltIns.intClass.owner.functions.single {
+            it.name.asString() == name &&
+                    it.regularParameters().single().type == pluginContext.irBuiltIns.intType
+        }.symbol
+
     val assertionErrorConstructor: IrConstructorSymbol by lazy {
         classSymbol("kotlin.AssertionError").owner.constructors
             .single { it.regularParameters().isEmpty() }.symbol

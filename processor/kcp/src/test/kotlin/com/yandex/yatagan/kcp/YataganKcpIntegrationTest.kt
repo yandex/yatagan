@@ -685,8 +685,57 @@ class YataganKcpIntegrationTest {
         assertThat(result).isEqualTo("ok:test.YataganRootComponent")
     }
 
-    private fun compileAndRun(source: String): String {
-        val result = compile(source)
+    @Test
+    fun `slot dispatch is split by maxSlotsPerSwitch`() {
+        val dispatchMethods = compileAndRun(
+            source = """
+                package test
+
+                import com.yandex.yatagan.Component
+                import com.yandex.yatagan.Lazy
+                import com.yandex.yatagan.Yatagan
+                import javax.inject.Inject
+                import javax.inject.Provider
+
+                class A @Inject constructor()
+                class B @Inject constructor()
+                class C @Inject constructor()
+                class D @Inject constructor()
+                class E @Inject constructor()
+                class F @Inject constructor()
+                class G @Inject constructor()
+
+                @Component
+                interface TestComponent {
+                    val a: Provider<A>
+                    val b: Lazy<B>
+                    val c: Provider<C>
+                    val d: Lazy<D>
+                    val e: Provider<E>
+                    val f: Lazy<F>
+                    val g: Provider<G>
+                }
+
+                fun test(): String {
+                    val component = Yatagan.create(TestComponent::class.java)
+                    val actual = with(component) { listOf<Provider<*>>(a, b, c, d, e, f, g) }
+                        .map { it.get()!!.javaClass.simpleName }
+                    check(actual == listOf("A", "B", "C", "D", "E", "F", "G")) { "wrong slots: " + actual }
+                    return component.javaClass.declaredMethods.map { it.name }
+                        .filter { it.startsWith("switchAccess") }.sorted().joinToString()
+                }
+            """.trimIndent(),
+            additionalArguments = listOf(
+                "-P", "plugin:com.yandex.yatagan:yatagan.experimental.maxSlotsPerSwitch=3",
+            ),
+        )
+
+        assertThat(dispatchMethods)
+            .isEqualTo("switchAccess, switchAccess\$0, switchAccess\$1, switchAccess\$2")
+    }
+
+    private fun compileAndRun(source: String, additionalArguments: List<String> = emptyList()): String {
+        val result = compile(source, additionalArguments)
         assertThat(result.exitCode)
             .withFailMessage("Compilation failed:\n%s", result.messages)
             .isEqualTo(ExitCode.OK)

@@ -25,6 +25,7 @@ import com.yandex.yatagan.core.graph.impl.ThreadChecker
 import com.yandex.yatagan.core.model.impl.ComponentModel
 import com.yandex.yatagan.lang.kcp.KcpLexicalScope
 import com.yandex.yatagan.processor.common.BooleanOption
+import com.yandex.yatagan.processor.common.IntOption
 import com.yandex.yatagan.processor.common.LoggerDecorator
 import com.yandex.yatagan.processor.common.Options as ProcessorOptions
 import com.yandex.yatagan.processor.common.StringOption
@@ -63,6 +64,9 @@ internal class KcpGraphValidation(
 
     val enableProvisionNullChecks: Boolean
         get() = !options[BooleanOption.OmitProvisionNullChecks]
+
+    val maxSlotsPerSwitch: Int
+        get() = options[IntOption.MaxSlotsPerSwitch]
 
     fun createThreadChecker(scope: KcpLexicalScope): ThreadCheckerModel =
         ThreadChecker(

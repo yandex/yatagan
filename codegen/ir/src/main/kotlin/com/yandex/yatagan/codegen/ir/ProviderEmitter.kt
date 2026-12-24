@@ -185,19 +185,60 @@ internal fun ComponentTreeEmitter.emitCachePair(state: GraphState, binding: Bind
 }
 
 internal fun ComponentTreeEmitter.emitSwitch(state: GraphState, switchFn: IrSimpleFunction) {
+    val maxSlots = options.maxSlotsPerSwitch
+    val chunks = state.slots.keys.chunked(if (maxSlots > 1) maxSlots else Int.MAX_VALUE)
+    chunks.singleOrNull()?.let { return emitSwitchForChunk(state, switchFn, it) }
+
+    val nestedFns = chunks.mapIndexed { chunkIndex, chunk ->
+        state.implClass.addFunction(
+            name = "${switchFn.name.asString()}$$chunkIndex",
+            returnType = irBuiltIns.anyNType,
+            modality = Modality.FINAL,
+            visibility = DescriptorVisibilities.PRIVATE,
+            origin = YataganIrOrigin,
+        ).apply {
+            addValueParameter("slot", irBuiltIns.intType)
+            emitSwitchForChunk(state, this, chunk)
+        }
+    }
     val slotParam = switchFn.regularParameters().single()
     switchFn.body = builderFor(switchFn.symbol).irBlockBody {
-        val branches = state.slots.map { (binding, slot) ->
+        fun slotOp(operator: IrSimpleFunctionSymbol) = irCall(operator).apply {
+            dispatchReceiver = irGet(slotParam)
+            arguments[regularArgumentOffset(operator.owner)] = irInt(maxSlots)
+        }
+        val chunkIndex = irTemporary(slotOp(symbols.intDiv), nameHint = "chunk")
+        val branches = nestedFns.mapIndexed { index, nestedFn ->
+            irBranch(
+                irEquals(irGet(chunkIndex), irInt(index)),
+                irCall(nestedFn.symbol).apply {
+                    dispatchReceiver = irGet(switchFn.dispatchReceiverParameter!!)
+                    arguments[regularArgumentOffset(nestedFn)] = slotOp(symbols.intRem)
+                },
+            )
+        } + irElseBranch(throwAssertionError(this))
+        +irReturn(irWhen(irBuiltIns.anyNType, branches))
+    }
+}
+
+private fun ComponentTreeEmitter.throwAssertionError(builder: IrBuilderWithScope): IrExpression = IrThrowImpl(
+    builder.startOffset, builder.endOffset, irBuiltIns.nothingType,
+    builder.irCallConstructor(symbols.assertionErrorConstructor, emptyList()),
+)
+
+private fun ComponentTreeEmitter.emitSwitchForChunk(
+    state: GraphState,
+    switchFn: IrSimpleFunction,
+    chunk: List<Binding>,
+) {
+    val slotParam = switchFn.regularParameters().single()
+    switchFn.body = builderFor(switchFn.symbol).irBlockBody {
+        val branches = chunk.mapIndexed { slot, binding ->
             irBranch(
                 irEquals(irGet(slotParam), irInt(slot)),
                 directAccess(this, state, { irGet(switchFn.dispatchReceiverParameter!!) }, binding),
             )
-        } + irElseBranch(
-            IrThrowImpl(
-                startOffset, endOffset, irBuiltIns.nothingType,
-                irCallConstructor(symbols.assertionErrorConstructor, emptyList()),
-            ),
-        )
+        } + irElseBranch(throwAssertionError(this))
         +irReturn(irWhen(irBuiltIns.anyNType, branches))
     }
 }
