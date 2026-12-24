@@ -32,11 +32,13 @@ import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.declarations.IrClass
+import org.jetbrains.kotlin.ir.declarations.IrConstructor
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrField
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
+import org.jetbrains.kotlin.ir.declarations.lazy.IrLazyClassBase
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
@@ -44,6 +46,7 @@ import org.jetbrains.kotlin.ir.types.AbstractIrTypeSubstitutor
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.defaultType
+import org.jetbrains.kotlin.ir.util.classId
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.getAnnotation
 import org.jetbrains.kotlin.ir.util.hasAnnotation
@@ -115,7 +118,7 @@ internal class KcpTypeDeclarationImpl(
         if (kind == TypeDeclarationKind.Annotation) {
             emptySequence()
         } else {
-            impl.constructors
+            declaredConstructors()
                 .filter { it.isNonPrivate }
                 .map { KcpConstructorImpl(it, this) }
                 .toList()
@@ -322,6 +325,15 @@ internal class KcpTypeDeclarationImpl(
         }
 
         visit(root)
+    }
+
+    /**
+     * `IrClass.constructors` of a class from a dependency loads all its members, including the inherited ones.
+     */
+    private fun declaredConstructors(): Sequence<IrConstructor> {
+        val classId = impl.classId
+        if (impl !is IrLazyClassBase || classId == null) return impl.constructors
+        return kcpScope.finder.findConstructors(classId).asSequence().map { it.owner }
     }
 
     private fun membersOf(declaration: IrClass): List<IrDeclaration> {
