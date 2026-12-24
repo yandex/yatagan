@@ -22,7 +22,7 @@ import kotlin.random.Random
 /**
  * A graph of [classes] injectable classes: a tenth of them in the module of the components, the rest in its dependency.
  * Every fourth class is written in Java and every fifth one inherits from a type with several hundred members, the way
- * Android views do.
+ * Android views do. There is a conditional class for every two injectable ones.
  */
 internal class LargeGraph(
     private val classes: Int,
@@ -31,6 +31,8 @@ internal class LargeGraph(
     private val random = Random(42)
     private val modules = classes / 30
     private val subcomponents = classes / 100
+    private val features = classes / 20
+    private val guarded = classes / 2
 
     fun writeTo(lib: File, app: File) {
         lib.write("bench/Annotations.kt", """
@@ -70,6 +72,39 @@ internal class LargeGraph(
         }
         for (module in 0 until modules) {
             lib.write("bench/Module$module.kt", module(module))
+            lib.write("bench/JavaModule$module.java", javaModule(module))
+        }
+        for (feature in 0 until features) {
+            lib.write("bench/Flags$feature.java", """
+                package bench;
+                public class Flags$feature {
+                    public static boolean isEnabled() { return true; }
+                    public static Settings$feature getSettings() { return Settings$feature.INSTANCE; }
+                }
+            """)
+            lib.write("bench/Feature$feature.kt", """
+                @file:OptIn(ConditionsApi::class)
+                package bench
+                import com.yandex.yatagan.*
+
+                object Settings$feature { val isAllowed: Boolean get() = true }
+
+                @ConditionExpression("isEnabled & getSettings.isAllowed", Flags$feature::class)
+                annotation class Feature$feature
+            """)
+        }
+        for (index in 0 until guarded) {
+            lib.write("bench/Guarded$index.kt", guarded(index))
+        }
+        for (screen in 0 until subcomponents) {
+            lib.write("bench/Screen$screen.kt", """
+                package bench
+                import javax.inject.*
+
+                class Screen$screen : HeavyGroup() {
+                    @Inject lateinit var node: Node$screen
+                }
+            """)
         }
         for (root in 0 until roots) {
             for (child in 0 until subcomponents) {
@@ -163,6 +198,37 @@ $bindings
         """
     }
 
+    private fun javaModule(module: Int): String = """
+        package bench;
+        import com.yandex.yatagan.*;
+        import com.yandex.yatagan.Module;
+        import javax.inject.*;
+
+        @Module
+        public class JavaModule$module {
+            ${(0 until 8).joinToString("\n            ") {
+                "@Provides @Named(\"java$module.$it\") public static String name$it(Node${module + it} node, Api${module + it} api) { return null; }"
+            }}
+        }
+    """
+
+    private fun guarded(index: Int): String {
+        val parameters = listOfNotNull(
+            "node: Node$index",
+            "previous: Optional<Guarded${index - 1}>".takeIf { index > 0 },
+            "sibling: Guarded${index - features}".takeIf { index >= features },
+        ).joinToString()
+        return """
+            @file:OptIn(ConditionsApi::class)
+            package bench
+            import com.yandex.yatagan.*
+            import javax.inject.*
+
+            @Conditional(Feature${index % features}::class)
+            class Guarded$index @Inject constructor($parameters)
+        """
+    }
+
     private fun appBindings() = (classes - classes / 10 until classes).joinToString("\n") { index ->
         "                @Binds fun bind$index(implementation: Node$index): Api$index"
     }
@@ -194,13 +260,15 @@ ${appBindings()}
         }
 
         @RootScope
-        @Component(modules = [RootModule$root::class, ${(0 until modules).joinToString { "Module$it::class" }}])
+        @Component(modules = [RootModule$root::class, ${(0 until modules).joinToString { "Module$it::class, JavaModule$it::class" }}])
         interface Root$root {
             val contributions: List<Contribution>
             val contributionsByName: Map<String, Contribution>
             val plugins: Set<Plugin>
             ${(root until classes step 2).joinToString("\n            ") { "val node$it: ${if (it % 3 == 0) "Provider<Node$it>" else "Node$it"}" }}
+            ${(root until guarded step 3).joinToString("\n            ") { "val guarded$it: Optional<Guarded$it>" }}
             ${(0 until subcomponents).joinToString("\n            ") { "val child$it: Child${root}_$it.Builder" }}
+            ${(0 until subcomponents).joinToString("\n            ") { "fun inject(screen: Screen$it)" }}
         }
     """
 
