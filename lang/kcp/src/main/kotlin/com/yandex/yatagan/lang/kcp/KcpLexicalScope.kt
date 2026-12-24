@@ -51,6 +51,13 @@ class KcpLexicalScope(
     val resolvedClasses: Set<IrClass> get() = resolvedClassesMutable
     internal val resolvedClassesMutable: MutableSet<IrClass> = LinkedHashSet()
 
+    /**
+     * Classes whose methods, fields or nested classes were read. Only constructors, annotations and supertypes were
+     * read from the rest of [resolvedClasses].
+     */
+    val classesWithReadMembers: Set<IrClass> get() = classesWithReadMembersMutable
+    internal val classesWithReadMembersMutable: MutableSet<IrClass> = LinkedHashSet()
+
     init {
         ext[KcpScopeKey] = this
         ext[CachingMetaFactory] = CachingFactorySimple

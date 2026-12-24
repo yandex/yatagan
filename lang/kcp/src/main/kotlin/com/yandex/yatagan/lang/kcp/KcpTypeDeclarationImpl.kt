@@ -32,6 +32,7 @@ import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.declarations.IrClass
+import org.jetbrains.kotlin.ir.declarations.IrDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrField
 import org.jetbrains.kotlin.ir.declarations.IrProperty
@@ -170,13 +171,13 @@ internal class KcpTypeDeclarationImpl(
     }
 
     override val nestedClasses: Sequence<TypeDeclaration>
-        get() = impl.declarations.asSequence()
+        get() = membersOf(impl).asSequence()
             .filterIsInstance<IrClass>()
             .filter { it.visibility != DescriptorVisibilities.PRIVATE }
             .map { kcpType(it.symbol.defaultType).declaration }
 
     override val defaultCompanionObjectDeclaration: TypeDeclaration?
-        get() = impl.declarations.asSequence()
+        get() = membersOf(impl).asSequence()
             .filterIsInstance<IrClass>()
             .singleOrNull { it.isCompanion && it.name.asString() == "Companion" }
             ?.let { kcpType(it.symbol.defaultType).declaration }
@@ -200,7 +201,7 @@ internal class KcpTypeDeclarationImpl(
         excludeJvmStatic: Boolean = false,
     ) {
         for (current in classHierarchy(declaration)) {
-            for (member in current.declarations) {
+            for (member in membersOf(current)) {
                 when (member) {
                     is IrSimpleFunction -> {
                         if (member.isFakeOverride || !member.isNonPrivate) continue
@@ -253,7 +254,7 @@ internal class KcpTypeDeclarationImpl(
         classHierarchy(declaration).forEachIndexed { index, current ->
             val forceStatic = rootIsObject && index == 0
             if (current.origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB) {
-                current.declarations.asSequence()
+                membersOf(current).asSequence()
                     .mapNotNull { member ->
                         when (member) {
                             is IrField -> member.takeIf { it.isNonPrivate }
@@ -287,7 +288,7 @@ internal class KcpTypeDeclarationImpl(
         forceStatic: Boolean,
         exposeObjectFields: Boolean,
     ) {
-        declaration.declarations.asSequence()
+        membersOf(declaration).asSequence()
             .filterIsInstance<IrProperty>()
             .filter { property ->
                 property.isNonPrivate && (
@@ -323,8 +324,13 @@ internal class KcpTypeDeclarationImpl(
         visit(root)
     }
 
+    private fun membersOf(declaration: IrClass): List<IrDeclaration> {
+        kcpScope.classesWithReadMembersMutable.add(declaration)
+        return declaration.declarations
+    }
+
     private fun IrClass.companionObjectOrNull(): IrClass? {
-        return declarations.asSequence()
+        return membersOf(this).asSequence()
             .filterIsInstance<IrClass>()
             .singleOrNull { it.isCompanion }
     }

@@ -13,6 +13,12 @@ val embeddedClasspath = configurations.resolvable("embeddedClasspath") {
     extendsFrom(embedded.get())
 }
 
+// Kotlin Build Tools implementation, drives incremental compilation in tests from an isolated classloader.
+val kotlinBuildTools = configurations.dependencyScope("kotlinBuildTools")
+val kotlinBuildToolsClasspath = configurations.resolvable("kotlinBuildToolsClasspath") {
+    extendsFrom(kotlinBuildTools.get())
+}
+
 configurations.named("compileOnly") { extendsFrom(embedded.get()) }
 configurations.named("testImplementation") { extendsFrom(embedded.get()) }
 
@@ -29,8 +35,12 @@ dependencies {
     add(embedded.name, project(":validation:format"))
     add(embedded.name, project(":validation:spi"))
 
+    add(kotlinBuildTools.name, kotlin("build-tools-impl"))
+
     testImplementation(kotlin("compiler-embeddable"))
+    testImplementation(kotlin("build-tools-api"))
     testImplementation(project(":api:public"))
+
     testImplementation(libs.testing.junit4)
     testImplementation(libs.testing.assertj)
 }
@@ -66,4 +76,9 @@ tasks.named<Test>("test") {
         "com.yandex.yatagan.kcp.pluginJar",
         shadowJar.get().archiveFile.get().asFile.absolutePath,
     )
+    inputs.files(kotlinBuildToolsClasspath).withNormalizer(ClasspathNormalizer::class.java)
+    val buildToolsClasspath = kotlinBuildToolsClasspath.map { it.asPath }
+    doFirst {
+        systemProperty("com.yandex.yatagan.kcp.buildToolsClasspath", buildToolsClasspath.get())
+    }
 }

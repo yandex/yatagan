@@ -39,7 +39,6 @@ class YataganCompilerPluginRegistrar : CompilerPluginRegistrar() {
             incrementalDependencyRecorder = IncrementalDependencyRecorder(
                 // Present only in incremental builds; null makes IC recording a no-op.
                 lookupTracker = configuration.get(CommonConfigurationKeys.LOOKUP_TRACKER),
-                expectActualTracker = configuration.get(CommonConfigurationKeys.EXPECT_ACTUAL_TRACKER),
             ),
         ))
     }

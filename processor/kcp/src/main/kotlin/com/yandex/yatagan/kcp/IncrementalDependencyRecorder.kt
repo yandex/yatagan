@@ -20,19 +20,20 @@ package com.yandex.yatagan.kcp
 
 import com.yandex.yatagan.lang.kcp.KcpLexicalScope
 import org.jetbrains.kotlin.backend.jvm.ir.getIoFile
-import org.jetbrains.kotlin.incremental.components.ExpectActualTracker
 import org.jetbrains.kotlin.incremental.components.LookupTracker
 import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
-import org.jetbrains.kotlin.ir.declarations.IrDeclarationWithName
+import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFile
+import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.util.classId
 import org.jetbrains.kotlin.ir.util.fileOrNull
-import org.jetbrains.kotlin.ir.util.kotlinFqName
+import org.jetbrains.kotlin.ir.util.isAnnotationClass
+import org.jetbrains.kotlin.name.SpecialNames
+import org.jetbrains.kotlin.resolve.sam.SAM_LOOKUP_NAME
 
 internal class IncrementalDependencyRecorder(
     private val lookupTracker: LookupTracker?,
-    private val expectActualTracker: ExpectActualTracker?,
 ) {
     /**
      * Tells incremental compilation that this root component file depends on every class its
@@ -40,47 +41,51 @@ internal class IncrementalDependencyRecorder(
      * source references almost none of the graph closure — without these records, editing a
      * binding elsewhere never re-triggers generation and the compiled component goes stale.
      *
-     * Member-name lookups catch changes to declarations that exist now; the expect/actual
-     * file link additionally covers declarations *added* to a same-module class later (there is
-     * no name to look up in advance). Cross-module changes flow through classpath ABI diffing
-     * against the recorded lookups.
+     * The records never force lazily loaded members: a change of a class itself (annotations, supertypes, Kotlin
+     * constructors) is reported under the name of the class, a change of a Java constructor - under `<init>`, and any
+     * added, removed or changed member - under [SAM_LOOKUP_NAME] in the scope of the class.
      */
-    fun record(file: IrFile, scope: KcpLexicalScope) {
-        if (lookupTracker == null && expectActualTracker == null) return
-        val rootIoFile = file.getIoFile()
-        val rootPath = rootIoFile?.path ?: file.fileEntry.name
-        for (clazz in scope.resolvedClasses) {
+    fun record(file: IrFile, scope: KcpLexicalScope): Int {
+        if (lookupTracker == null) return 0
+        val rootPath = file.getIoFile()?.path ?: file.fileEntry.name
+
+        fun recordLookup(scopeFqName: String, scopeKind: ScopeKind, name: String) {
+            lookupTracker.record(
+                filePath = rootPath,
+                position = Position.NO_POSITION,
+                scopeFqName = scopeFqName,
+                scopeKind = scopeKind,
+                name = name,
+            )
+        }
+
+        val classes = withSupertypes(scope.resolvedClasses)
+        for (clazz in classes) {
             if (clazz.fileOrNull == file) continue
             val classId = clazz.classId ?: continue
-            if (lookupTracker != null) {
-                lookupTracker.record(
-                    filePath = rootPath,
-                    position = Position.NO_POSITION,
-                    scopeFqName = (classId.outerClassId?.asSingleFqName() ?: classId.packageFqName).asString(),
-                    scopeKind = ScopeKind.PACKAGE,
-                    name = classId.shortClassName.asString(),
-                )
-                // The graph reads the whole member surface (annotations included), so any member
-                // change may change the graph.
-                val classFqName = clazz.kotlinFqName.asString()
-                for (declaration in clazz.declarations) {
-                    val name = (declaration as? IrDeclarationWithName)?.name ?: continue
-                    if (name.isSpecial) continue
-                    lookupTracker.record(
-                        filePath = rootPath,
-                        position = Position.NO_POSITION,
-                        scopeFqName = classFqName,
-                        scopeKind = ScopeKind.CLASSIFIER,
-                        name = name.asString(),
-                    )
-                }
-            }
-            if (expectActualTracker != null && rootIoFile != null) {
-                val classFile = clazz.fileOrNull?.getIoFile()
-                if (classFile != null && classFile != rootIoFile && classFile.isAbsolute) {
-                    expectActualTracker.report(expectedFile = classFile, actualFile = rootIoFile)
-                }
-            }
+            recordLookup(
+                scopeFqName = (classId.outerClassId?.asSingleFqName() ?: classId.packageFqName).asString(),
+                scopeKind = ScopeKind.PACKAGE,
+                name = classId.shortClassName.asString(),
+            )
+            recordLookup(
+                scopeFqName = classId.asSingleFqName().asString(),
+                scopeKind = ScopeKind.CLASSIFIER,
+                name = if (clazz.isAnnotationClass || clazz in scope.classesWithReadMembers) {
+                    SAM_LOOKUP_NAME.asString()
+                } else {
+                    SpecialNames.INIT.asString()
+                },
+            )
         }
+        return classes.size
+    }
+
+    private fun withSupertypes(classes: Set<IrClass>): Set<IrClass> = buildSet {
+        fun visit(clazz: IrClass) {
+            if (!add(clazz)) return
+            clazz.superTypes.forEach { superType -> superType.classOrNull?.owner?.let(::visit) }
+        }
+        classes.forEach(::visit)
     }
 }
