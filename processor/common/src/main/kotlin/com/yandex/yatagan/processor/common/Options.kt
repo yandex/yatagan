@@ -51,6 +51,7 @@ enum class StringOption(
     override val default: String? = null,
 ) : Option<String?> {
     ThreadCheckerClassName(ThreadChecker.OPTION_NAME),
+    KcpTimingReport("yatagan.kcp.timingReport"),
     ;
 
     override fun parse(rawValue: String) = rawValue

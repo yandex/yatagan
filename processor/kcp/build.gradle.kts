@@ -22,6 +22,12 @@ val kotlinBuildToolsClasspath = configurations.resolvable("kotlinBuildToolsClass
 configurations.named("compileOnly") { extendsFrom(embedded.get()) }
 configurations.named("testImplementation") { extendsFrom(embedded.get()) }
 
+// Compares KCP with KSP on a large generated graph: ./gradlew :processor:kcp:benchmark [--args="<classes> <iterations>"]
+val benchmark = sourceSets.create("benchmark") {
+    compileClasspath += sourceSets.test.get().output
+    runtimeClasspath += sourceSets.test.get().output
+}
+
 dependencies {
     compileOnly(kotlin("compiler-embeddable"))
 
@@ -40,6 +46,11 @@ dependencies {
     testImplementation(kotlin("compiler-embeddable"))
     testImplementation(kotlin("build-tools-api"))
     testImplementation(project(":api:public"))
+    benchmark.implementationConfigurationName(kotlin("build-tools-api"))
+    benchmark.implementationConfigurationName(project(":api:public"))
+    benchmark.implementationConfigurationName(project(":processor:ksp"))
+    benchmark.implementationConfigurationName(libs.testing.ksp)
+    benchmark.implementationConfigurationName(libs.testing.kspCommon)
 
     testImplementation(libs.testing.junit4)
     testImplementation(libs.testing.assertj)
@@ -79,6 +90,26 @@ tasks.named<Test>("test") {
     inputs.files(kotlinBuildToolsClasspath).withNormalizer(ClasspathNormalizer::class.java)
     val buildToolsClasspath = kotlinBuildToolsClasspath.map { it.asPath }
     doFirst {
+        systemProperty("com.yandex.yatagan.kcp.buildToolsClasspath", buildToolsClasspath.get())
+    }
+}
+
+kotlin.target.compilations.named("benchmark") {
+    associateWith(kotlin.target.compilations.getByName("test"))
+}
+
+tasks.register<JavaExec>("benchmark") {
+    group = "verification"
+    description = "Compares the speed of KCP and KSP on a large generated graph"
+    dependsOn(shadowJar)
+    classpath = benchmark.runtimeClasspath
+    mainClass = "com.yandex.yatagan.kcp.BenchmarkKt"
+    maxHeapSize = "6g"
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    val pluginJar = shadowJar.flatMap { it.archiveFile }.map { it.asFile.absolutePath }
+    val buildToolsClasspath = kotlinBuildToolsClasspath.map { it.asPath }
+    doFirst {
+        systemProperty("com.yandex.yatagan.kcp.pluginJar", pluginJar.get())
         systemProperty("com.yandex.yatagan.kcp.buildToolsClasspath", buildToolsClasspath.get())
     }
 }

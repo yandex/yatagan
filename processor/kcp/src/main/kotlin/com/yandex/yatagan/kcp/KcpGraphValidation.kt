@@ -37,12 +37,16 @@ import com.yandex.yatagan.validation.impl.validate
 import com.yandex.yatagan.validation.spi.ValidationPluginProvider
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.ir.declarations.IrClass
+import java.io.File
 
 internal class KcpGraphValidation(
     rawOptions: Map<String, String>,
     messageCollector: MessageCollector,
+    moduleName: String,
 ) {
     private val options = ProcessorOptions(rawOptions)
+
+    val timingReport: TimingReport? = options[StringOption.KcpTimingReport]?.let { TimingReport(File(it), moduleName) }
 
     // SPI validation plugins ride the compiler plugin classpath: kotlinc loads all -Xplugin jars
     // into one classloader, so ServiceLoader sees providers from jars placed next to this one
@@ -88,14 +92,16 @@ internal class KcpGraphValidation(
                 return ComponentResult.Invalid
             }
 
-            val graph = BindingGraph(root = model)
+            val graph = timingReport.measure(processingTarget, "graph") { BindingGraph(root = model) }
             processingTarget = graph.toString(null).toString()
-            val coreMessages = validate(graph)
+            val coreMessages = timingReport.measure(processingTarget, "validation") { validate(graph) }
             val pluginMessages = if (validationPluginProviders.isNotEmpty()) {
-                validate(GraphValidationExtension(
-                    validationPluginProviders = validationPluginProviders,
-                    graph = graph,
-                ))
+                timingReport.measure(processingTarget, "validation plugins") {
+                    validate(GraphValidationExtension(
+                        validationPluginProviders = validationPluginProviders,
+                        graph = graph,
+                    ))
+                }
             } else emptyList()
 
             if (report(coreMessages + pluginMessages)) {

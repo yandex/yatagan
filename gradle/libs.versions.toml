@@ -43,6 +43,8 @@ yataganDogFood-ksp = { module = "com.yandex.yatagan:processor-ksp", version.ref 
 # Testing libraries
 testing-roomCompileTesting = "androidx.room3:room3-compiler-processing-testing:3.1.0-rc01"
 testing-junit4 = "junit:junit:4.13.2"
+testing-ksp = { module = "com.google.devtools.ksp:symbol-processing-aa-embeddable", version.ref = "ksp" }
+testing-kspCommon = { module = "com.google.devtools.ksp:symbol-processing-common-deps", version.ref = "ksp" }
 testing-assertj = "org.assertj:assertj-core:3.27.7"
 testing-dagger-api =  { module = "com.google.dagger:dagger", version.ref = "dagger" }
 testing-dagger-processor =  { module = "com.google.dagger:dagger-compiler", version.ref = "dagger" }

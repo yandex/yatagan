@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationContainer
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
+import org.jetbrains.kotlin.ir.declarations.name
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.name.FqName
 
@@ -44,16 +45,30 @@ internal class YataganIrGenerationExtension(
         val validation = KcpGraphValidation(
             rawOptions = processorOptions,
             messageCollector = messageCollector,
+            moduleName = moduleFragment.name.asStringStripSpecialMarkers(),
         )
+        val report = validation.timingReport
+        report.measure("<module>", "total") {
+            generate(moduleFragment, pluginContext, validation)
+        }
+        report?.write()
+    }
+
+    private fun generate(
+        moduleFragment: IrModuleFragment,
+        pluginContext: IrPluginContext,
+        validation: KcpGraphValidation,
+    ) {
+        val report = validation.timingReport
         val generationCandidates = mutableListOf<GenerationCandidate>()
         var canGenerate = true
 
-        for (file in moduleFragment.files) {
-            val components = file.classesRecursively()
-                .filter { it.hasAnnotation(ComponentFqName) }
-                .toList()
-            if (components.isEmpty()) continue
-
+        val componentsByFile = report.measure("<module>", "component discovery") {
+            moduleFragment.files.associateWith { file ->
+                file.classesRecursively().filter { it.hasAnnotation(ComponentFqName) }.toList()
+            }.filterValues { it.isNotEmpty() }
+        }
+        for ((file, components) in componentsByFile) {
             val scope = KcpLexicalScope(pluginContext, file)
             validation.initialize(scope)
 
@@ -79,7 +94,13 @@ internal class YataganIrGenerationExtension(
                 }
             }
             if (fileHasRootComponent) {
-                incrementalDependencyRecorder.record(file, scope)
+                val subject = file.name
+                val recorded = report.measure(subject, "incremental dependencies") {
+                    incrementalDependencyRecorder.record(file, scope)
+                }
+                report?.count(subject, "classes recorded as dependencies", recorded)
+                report?.count(subject, "classes in the graph closure", scope.resolvedClasses.size)
+                report?.count(subject, "classes with read members", scope.classesWithReadMembers.size)
             }
         }
 
@@ -97,7 +118,9 @@ internal class YataganIrGenerationExtension(
         var hasFailures = false
         for (candidate in candidates) {
             try {
-                prepared += IrComponentEmitter(
+                val subject = candidate.graph.toString(null).toString()
+                validation.timingReport?.count(subject, "bindings", candidate.graph.countBindings())
+                prepared += validation.timingReport.measure(subject, "emission") { IrComponentEmitter(
                     pluginContext = pluginContext,
                     targetFile = candidate.file,
                     graph = candidate.graph,
@@ -106,7 +129,7 @@ internal class YataganIrGenerationExtension(
                         threadChecker = candidate.threadChecker,
                         maxSlotsPerSwitch = validation.maxSlotsPerSwitch,
                     ),
-                ).prepare()
+                ).prepare() }
             } catch (e: UnsupportedIrGraphException) {
                 hasFailures = true
                 validation.reportUnsupportedComponent(
@@ -129,6 +152,9 @@ internal class YataganIrGenerationExtension(
         val threadChecker: ThreadChecker,
     )
 }
+
+private fun BindingGraph.countBindings(): Int =
+    localBindings.size + children.sumOf { it.countBindings() }
 
 private fun IrDeclarationContainer.classesRecursively(): Sequence<IrClass> =
     declarations.asSequence()
