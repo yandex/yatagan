@@ -83,6 +83,7 @@ dependencies {
 
     daggerApi(libs.testing.dagger.api)
     daggerProcessor(libs.testing.dagger.processor)
+    daggerProcessor(kotlin("metadata-jvm"))
     daggerApi(kotlin("stdlib"))
 
     versionsToCheckLoaderCompatibility.forEach { version ->

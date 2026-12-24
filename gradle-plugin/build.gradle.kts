@@ -9,6 +9,7 @@ kotlin {
         // Gradle embeds its own, older Kotlin runtime.
         languageVersion.set(KotlinVersion.KOTLIN_2_2)
         apiVersion.set(KotlinVersion.KOTLIN_2_2)
+        freeCompilerArgs.add("-Xsuppress-version-warnings")
     }
 }
 

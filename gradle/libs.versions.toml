@@ -1,11 +1,11 @@
 [versions]
 
 # Kotlin version used to build Yatagan.
-# Capped by 'testing-roomCompileTesting': its embedded Kotlin 2.3 compile-testing toolchain
+# Capped by 'testing-roomCompileTesting': its embedded Kotlin 2.4 compile-testing toolchain
 # must be able to read the metadata this version produces (same minor + 1 at most).
-kotlin = "2.4.10"
+kotlin = "2.5.0"
 # Must be compatible with 'kotlin' (KSP2 is versioned independently of Kotlin)
-ksp = "2.3.10"
+ksp = "2.3.16"
 # Must be compatible with 'kotlin'
 dokka = "2.2.0"
 
@@ -41,7 +41,7 @@ yataganDogFood-api = { module = "com.yandex.yatagan:api-compiled", version.ref =
 yataganDogFood-ksp = { module = "com.yandex.yatagan:processor-ksp", version.ref = "yataganDogFood" }
 
 # Testing libraries
-testing-roomCompileTesting = "androidx.room3:room3-compiler-processing-testing:3.0.0"
+testing-roomCompileTesting = "androidx.room3:room3-compiler-processing-testing:3.1.0-rc01"
 testing-junit4 = "junit:junit:4.13.2"
 testing-assertj = "org.assertj:assertj-core:3.27.7"
 testing-dagger-api =  { module = "com.google.dagger:dagger", version.ref = "dagger" }

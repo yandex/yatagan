@@ -48,7 +48,7 @@ internal class KcpAnnotationImpl(
     private val impl: IrAnnotation,
 ) : CtAnnotationBase(), LexicalScope by lexicalScope {
     private val declaration: IrClass
-        get() = impl.symbol.owner.parentAsClass
+        get() = impl.classSymbol.owner
 
     override val annotationClass: AnnotationDeclaration
         get() = KcpAnnotationDeclarationImpl(declaration.symbol)
@@ -170,7 +170,7 @@ internal class KcpAnnotationDeclarationImpl private constructor(
 
     override fun getRetention(): AnnotationRetention {
         for (annotation in declaration.annotations) {
-            val annotationName = annotation.symbol.owner.parentAsClass.let {
+            val annotationName = annotation.classSymbol.owner.let {
                 kcpType(it.symbol.defaultType).declaration.qualifiedName
             }
             val enumValue = annotation.arguments.firstOrNull() as? IrGetEnumValue ?: continue

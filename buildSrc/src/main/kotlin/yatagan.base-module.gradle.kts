@@ -13,13 +13,14 @@ repositories {
 
 kotlin {
     jvmToolchain {
-        languageVersion.set(JavaLanguageVersion.of(11))
+        languageVersion.set(JavaLanguageVersion.of(17))
     }
 
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_1_8)
         // -Xjvm-default=all-compatibility is the compiler default since Kotlin 2.2
         allWarningsAsErrors.set(true)
+        freeCompilerArgs.add("-Xreturn-value-checker=disable")
     }
 
     sourceSets.configureEach {
@@ -33,6 +34,12 @@ kotlin {
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.withType<KotlinJvmCompile>().configureEach {
+    compilerOptions {
+        freeCompilerArgs.add(jvmTarget.map { "-Xjdk-release=${it.target}" })
+    }
 }
 
 tasks.withType<KotlinJvmCompile>().named { it.contains("Test") }.configureEach {

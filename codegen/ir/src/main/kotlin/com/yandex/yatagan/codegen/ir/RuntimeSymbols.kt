@@ -103,7 +103,7 @@ internal class RuntimeSymbols(
         finder.findProperties(CallableId(FqName("kotlin.jvm"), Name.identifier("java")))
             .mapNotNull { property ->
                 property.owner.getter?.takeIf { getter ->
-                    getter.parameters.singleOrNull { it.kind == IrParameterKind.ExtensionReceiver }
+                    !getter.isInline && getter.parameters.singleOrNull { it.kind == IrParameterKind.ExtensionReceiver }
                         ?.type?.classOrNull == pluginContext.irBuiltIns.kClassClass
                 }
             }
