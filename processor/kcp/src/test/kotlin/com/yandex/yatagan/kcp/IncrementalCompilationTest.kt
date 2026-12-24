@@ -90,6 +90,7 @@ class IncrementalCompilationTest(
             package test
 
             import com.yandex.yatagan.Component
+            import com.yandex.yatagan.Optional
 
             @Component(
                 modules = [KotlinModule::class, JavaModule::class, ObjectModule::class, AppModule::class],
@@ -102,6 +103,8 @@ class IncrementalCompilationTest(
                 fun inject(target: JavaTarget)
                 fun inject(target: AppTarget)
                 val inheritedApi: InheritedApi
+                val conditionalService: Optional<ConditionalService>
+                val assistedServiceFactory: AssistedServiceFactory
 
                 @Component.Builder
                 interface Builder {
@@ -234,6 +237,95 @@ class IncrementalCompilationTest(
     }
 
     @Test
+    fun `Conditional is added to a class`() {
+        edit("KotlinHelper.kt", "class", "@OptIn(com.yandex.yatagan.ConditionsApi::class)\n@com.yandex.yatagan.Conditional(KotlinFeature::class)\nclass")
+        assertRootFails()
+    }
+
+    @Test
+    fun `Conditional is removed from a class`() {
+        edit("ConditionalService.kt", "@Conditional(KotlinFeature::class)", "")
+        assertRootRecompiled()
+    }
+
+    @Test
+    fun `feature of a conditional class is changed`() {
+        edit("ConditionalService.kt", "KotlinFeature::class", "OtherFeature::class")
+        assertRootRecompiled()
+    }
+
+    @Test
+    fun `expression of a feature is changed`() {
+        edit("KotlinFeature.kt", "isEnabled", "isMissing")
+        assertRootFails()
+    }
+
+    @Test
+    fun `condition method of a Java class is removed`() {
+        edit("JavaFlags.java", "boolean isEnabled", "boolean isRenamed")
+        assertRootFails()
+    }
+
+    @Test
+    fun `condition method of a Kotlin object is removed`() {
+        edit("KotlinFlags.kt", "fun isEnabled", "fun isRenamed")
+        assertRootFails()
+    }
+
+    @Test
+    fun `type in the middle of a condition path is changed`() {
+        edit("JavaFlags.java", "KotlinSettings getSettings", "Object getSettings")
+        assertRootFails()
+    }
+
+    @Test
+    fun `type of the last member of a condition path is changed`() {
+        edit("KotlinSettings.kt", "isAllowed: Boolean = true", "isAllowed: String = \"\"")
+        assertRootFails()
+    }
+
+    @Test
+    fun `member of a condition path is moved to a supertype and changed there`() {
+        edit("KotlinSettings.kt", "val isAllowed: Boolean = true", "")
+        edit("KotlinSettingsBase.kt", "// members", "val isAllowed: Boolean = true")
+        assertRootRecompiled()
+        edit("KotlinSettingsBase.kt", "isAllowed: Boolean = true", "isAllowed: String = \"\"")
+        assertRootFails()
+    }
+
+    @Test
+    fun `dependency is added to an assisted constructor`() {
+        edit("AssistedService.kt", "helper: KotlinHelper", "helper: KotlinHelper, unbound: LongArray")
+        assertRootFails()
+    }
+
+    @Test
+    fun `assisted parameter is added to a constructor`() {
+        edit("AssistedService.kt", "helper: KotlinHelper", "helper: KotlinHelper, @Assisted name: String")
+        assertRootFails()
+    }
+
+    @Test
+    fun `parameter is added to an assisted factory`() {
+        edit("AssistedServiceFactory.kt", "number: Int", "number: Int, name: String")
+        assertRootFails()
+    }
+
+    @Test
+    fun `graph class is deleted together with its binding`() {
+        edit("KotlinModule.kt", "@Provides fun api(impl: KotlinImplementation): KotlinApi = impl", "")
+        delete("KotlinImplementation.kt")
+        assertRootFails()
+    }
+
+    @Test
+    fun `Kotlin class is replaced with a Java class without Inject`() {
+        delete("KotlinHelper.kt")
+        write(graphModule, "KotlinHelper.java", "package test;\n\npublic class KotlinHelper {}")
+        assertRootFails()
+    }
+
+    @Test
     fun `class out of the graph is changed`() {
         edit("Outsider.kt", "// members", "fun added() = Unit")
         assertRootNotRecompiled()
@@ -304,6 +396,10 @@ class IncrementalCompilationTest(
         val text = file.readText()
         assertThat(text).contains(old)
         file.writeText(text.replaceFirst(old, new))
+    }
+
+    private fun delete(name: String) {
+        assertThat(modules.getValue(graphModule).source(name).delete()).isTrue()
     }
 
     private fun write(module: String, name: String, text: String) {
@@ -492,6 +588,87 @@ class IncrementalCompilationTest(
                 interface KotlinDependencies {
                     val double: Double
                     // members
+                }
+            """,
+            "KotlinSettingsBase.kt" to """
+                package test
+
+                abstract class KotlinSettingsBase {
+                    // members
+                }
+            """,
+            "KotlinSettings.kt" to """
+                package test
+
+                class KotlinSettings : KotlinSettingsBase() {
+                    val isAllowed: Boolean = true
+                }
+            """,
+            "JavaFlags.java" to """
+                package test;
+
+                public class JavaFlags {
+                    public static boolean isEnabled() { return true; }
+                    public static KotlinSettings getSettings() { return null; }
+                }
+            """,
+            "KotlinFlags.kt" to """
+                package test
+
+                object KotlinFlags {
+                    @JvmStatic fun isEnabled(): Boolean = true
+                }
+            """,
+            "KotlinFeature.kt" to """
+                @file:OptIn(com.yandex.yatagan.ConditionsApi::class)
+
+                package test
+
+                import com.yandex.yatagan.ConditionExpression
+
+                @ConditionExpression(
+                    "JavaFlags::isEnabled & JavaFlags::getSettings.isAllowed & KotlinFlags::isEnabled",
+                    JavaFlags::class, KotlinFlags::class,
+                )
+                annotation class KotlinFeature
+            """,
+            "OtherFeature.kt" to """
+                @file:OptIn(com.yandex.yatagan.ConditionsApi::class)
+
+                package test
+
+                import com.yandex.yatagan.ConditionExpression
+
+                @ConditionExpression("isEnabled", JavaFlags::class)
+                annotation class OtherFeature
+            """,
+            "ConditionalService.kt" to """
+                @file:OptIn(com.yandex.yatagan.ConditionsApi::class)
+
+                package test
+
+                import com.yandex.yatagan.Conditional
+                import javax.inject.Inject
+
+                @Conditional(KotlinFeature::class)
+                class ConditionalService @Inject constructor()
+            """,
+            "AssistedService.kt" to """
+                package test
+
+                import com.yandex.yatagan.Assisted
+                import com.yandex.yatagan.AssistedInject
+
+                class AssistedService @AssistedInject constructor(@Assisted number: Int, helper: KotlinHelper)
+            """,
+            "AssistedServiceFactory.kt" to """
+                package test
+
+                import com.yandex.yatagan.AssistedFactory
+
+                @AssistedFactory
+                interface AssistedServiceFactory {
+                    fun create(number: Int): AssistedService
                 }
             """,
             "Outsider.kt" to """
