@@ -91,13 +91,12 @@ internal class KcpTypeDeclarationImpl(
         get() = impl.visibility == DescriptorVisibilities.PUBLIC ||
                 impl.visibility == DescriptorVisibilities.INTERNAL
 
-    override val qualifiedName: String
-        get() = type.nameModel.let { model ->
-            when (model) {
-                is ParameterizedNameModel -> model.raw.toString()
-                else -> model.toString()
-            }
+    override val qualifiedName: String by lazy {
+        when (val model = type.nameModel) {
+            is ParameterizedNameModel -> model.raw.toString()
+            else -> model.toString()
         }
+    }
 
     override val enclosingType: TypeDeclaration?
         get() = (impl.parent as? IrClass)?.let { kcpType(it.symbol.defaultType).declaration }

@@ -35,14 +35,15 @@ internal class KcpConstructorImpl(
     override val isEffectivelyPublic: Boolean
         get() = impl.isEffectivelyPublic
 
-    override val parameters: Sequence<Parameter>
-        get() = impl.nonDispatchParameters.asSequence().map { parameter ->
+    override val parameters: Sequence<Parameter> by lazy {
+        impl.nonDispatchParameters.map { parameter ->
             KcpParameterImpl(
                 lexicalScope = this,
                 impl = parameter,
                 implType = constructee.refine(parameter.type, impl.parentAsClass),
             )
-        }
+        }.asSequence()
+    }
 
     override val platformModel: IrConstructorSymbol
         get() = impl.symbol

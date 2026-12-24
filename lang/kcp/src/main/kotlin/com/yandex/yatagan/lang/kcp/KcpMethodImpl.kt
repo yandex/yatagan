@@ -49,14 +49,15 @@ internal class KcpMethodImpl(
         kcpType(owner.refine(impl.returnType, declaredIn))
     }
 
-    override val parameters: Sequence<Parameter>
-        get() = impl.nonDispatchParameters.asSequence().map { parameter ->
+    override val parameters: Sequence<Parameter> by lazy {
+        impl.nonDispatchParameters.map { parameter ->
             KcpParameterImpl(
                 lexicalScope = this,
                 impl = parameter,
                 implType = owner.refine(parameter.type, declaredIn),
             )
-        }
+        }.asSequence()
+    }
 
     override val platformModel: IrSimpleFunctionSymbol
         get() = impl.symbol

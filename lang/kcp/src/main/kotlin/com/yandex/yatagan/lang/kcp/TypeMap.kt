@@ -40,6 +40,7 @@ import org.jetbrains.kotlin.ir.types.SimpleTypeNullability
 import org.jetbrains.kotlin.ir.types.impl.buildSimpleType
 import org.jetbrains.kotlin.ir.types.impl.makeTypeProjection
 import org.jetbrains.kotlin.ir.types.impl.toBuilder
+import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.ir.util.parentAsClass
@@ -53,8 +54,17 @@ internal fun LexicalScope.kcpType(
     isTypeArgument: Boolean = false,
     position: TypePosition = TypePosition.Other,
 ): Type {
+    val classifier = (type as? IrSimpleType)?.classifier
+    if (classifier is IrClassSymbol && type.arguments.isEmpty()) {
+        return kcpScope.typesWithoutArguments.getOrPut(classifier to (isTypeArgument || type.isMarkedNullable())) {
+            KcpTypeImpl(KcpTypeKey(
+                type = type.normalizeNullabilityRecursively(),
+                jvmKind = if (isTypeArgument) JvmTypeKind.Declared else type.jvmTypeKind(),
+            ))
+        }
+    }
     return when (type) {
-        is IrSimpleType -> when (val classifier = type.classifier) {
+        is IrSimpleType -> when (classifier) {
             is IrClassSymbol -> {
                 // Mirrors `lang/ksp` TypeMap: parameter positions bake declaration-site variance into
                 // Java wildcards (unless suppressed), other positions keep use-site projections only.

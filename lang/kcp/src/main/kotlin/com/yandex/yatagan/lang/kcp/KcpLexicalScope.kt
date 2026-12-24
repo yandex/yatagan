@@ -29,6 +29,7 @@ import org.jetbrains.kotlin.backend.common.extensions.DeclarationFinder
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFile
+import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.defaultType
 
@@ -57,6 +58,9 @@ class KcpLexicalScope(
      */
     val classesWithReadMembers: Set<IrClass> get() = classesWithReadMembersMutable
     internal val classesWithReadMembersMutable: MutableSet<IrClass> = LinkedHashSet()
+
+    /** Types of classes without type arguments, by the class and whether the type must be boxed. */
+    internal val typesWithoutArguments = HashMap<Pair<IrClassSymbol, Boolean>, Type>()
 
     init {
         ext[KcpScopeKey] = this

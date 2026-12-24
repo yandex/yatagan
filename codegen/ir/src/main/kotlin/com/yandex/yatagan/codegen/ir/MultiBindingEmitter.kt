@@ -47,9 +47,7 @@ import org.jetbrains.kotlin.ir.expressions.impl.IrGetEnumValueImpl
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.defaultType
-import org.jetbrains.kotlin.ir.types.isInt
 import org.jetbrains.kotlin.ir.types.typeWith
-import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.defaultType
 
 internal fun ComponentTreeEmitter.multiBindingExpression(
@@ -58,12 +56,9 @@ internal fun ComponentTreeEmitter.multiBindingExpression(
     binding: MultiBinding,
     thisExpr: () -> IrExpression,
 ): IrExpression {
-    val collectionClass = when (binding.kind) {
-        CollectionTargetKind.List -> symbols.arrayListClass
-        CollectionTargetKind.Set -> symbols.hashSetClass
-    }
-    val capacityConstructor = collectionClass.owner.constructors.single { constructor ->
-        constructor.regularParameters().singleOrNull()?.type?.isInt() == true
+    val capacityConstructor = when (binding.kind) {
+        CollectionTargetKind.List -> symbols.arrayListConstructor
+        CollectionTargetKind.Set -> symbols.hashSetConstructor
     }
     return builder.irBlock(resultType = irBuiltIns.anyNType) {
         val collection = irTemporary(
@@ -120,9 +115,7 @@ internal fun ComponentTreeEmitter.mapBindingExpression(
     binding: MapBinding,
     thisExpr: () -> IrExpression,
 ): IrExpression {
-    val capacityConstructor = symbols.hashMapClass.owner.constructors.single { constructor ->
-        constructor.regularParameters().singleOrNull()?.type?.isInt() == true
-    }
+    val capacityConstructor = symbols.hashMapConstructor
     return builder.irBlock(resultType = irBuiltIns.anyNType) {
         val map = irTemporary(
             irCallConstructor(

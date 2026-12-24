@@ -119,7 +119,7 @@ internal fun IrSimpleType.canonicalJvmName(jvmKind: JvmTypeKind): String {
 private fun IrType.canonicalTypeArgumentName(): String {
     return when (this) {
         is IrSimpleType -> when (val classifier = classifier) {
-            is IrClassSymbol -> normalizeNullabilityRecursively().canonicalJvmName(JvmTypeKind.Declared)
+            is IrClassSymbol -> canonicalJvmName(JvmTypeKind.Declared)
             is IrTypeParameterSymbol -> "<unresolved-type-var: ${classifier.owner.name}>"
             else -> "<unresolved: $this>"
         }

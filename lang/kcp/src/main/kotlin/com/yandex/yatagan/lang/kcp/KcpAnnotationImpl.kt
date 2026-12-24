@@ -50,8 +50,11 @@ internal class KcpAnnotationImpl(
     private val declaration: IrClass
         get() = impl.classSymbol.owner
 
-    override val annotationClass: AnnotationDeclaration
-        get() = KcpAnnotationDeclarationImpl(declaration.symbol)
+    private val descriptor by lazy { toString() }
+
+    override val annotationClass: AnnotationDeclaration by lazy {
+        KcpAnnotationDeclarationImpl(declaration.symbol)
+    }
 
     override val platformModel: IrAnnotation
         get() = impl
@@ -66,10 +69,10 @@ internal class KcpAnnotationImpl(
     }
 
     override fun equals(other: Any?): Boolean {
-        return this === other || other is KcpAnnotationImpl && toString() == other.toString()
+        return this === other || other is KcpAnnotationImpl && descriptor == other.descriptor
     }
 
-    override fun hashCode(): Int = toString().hashCode()
+    override fun hashCode(): Int = descriptor.hashCode()
 
     private inner class ValueImpl(
         private val expression: IrExpression?,
@@ -157,16 +160,18 @@ internal class KcpAnnotationDeclarationImpl private constructor(
     override val annotations: Sequence<CtAnnotationBase>
         get() = annotated.annotations
 
-    override val qualifiedName: String
-        get() = kcpType(impl.defaultType).declaration.qualifiedName
+    override val qualifiedName: String by lazy {
+        kcpType(impl.defaultType).declaration.qualifiedName
+    }
 
-    override val attributes: Sequence<AnnotationDeclaration.Attribute>
-        get() = declaration.constructors.asSequence()
+    override val attributes: Sequence<AnnotationDeclaration.Attribute> by lazy {
+        declaration.constructors
             .singleOrNull()
             ?.nonDispatchParameters
             .orEmpty()
-            .asSequence()
             .map { KcpAnnotationAttributeImpl(impl, it, this) }
+            .asSequence()
+    }
 
     override fun getRetention(): AnnotationRetention {
         for (annotation in declaration.annotations) {

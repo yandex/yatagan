@@ -21,6 +21,7 @@ package com.yandex.yatagan.codegen.ir
 import org.jetbrains.kotlin.backend.common.extensions.DeclarationFinder
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.IrClass
+import org.jetbrains.kotlin.ir.declarations.IrConstructor
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
@@ -28,6 +29,7 @@ import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.classOrNull
+import org.jetbrains.kotlin.ir.types.isInt
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.name.CallableId
@@ -47,6 +49,11 @@ internal class RuntimeSymbols(
         finder.findFunctions(CallableId(FqName(packageFqName), Name.identifier(name)))
             .singleOrNull()
             ?: unsupported("function $packageFqName.$name is not on the compilation classpath")
+
+    private fun capacityConstructor(fqName: String): IrConstructor =
+        finder.findConstructors(ClassId.topLevel(FqName(fqName)))
+            .map { it.owner }
+            .single { it.regularParameters().singleOrNull()?.type?.isInt() == true }
 
     val lazyClass: IrClassSymbol by lazy { classSymbol("com.yandex.yatagan.Lazy") }
     val providerGet: IrSimpleFunctionSymbol by lazy {
@@ -86,9 +93,9 @@ internal class RuntimeSymbols(
         finder.findFunctions(CallableId(FqName("kotlin.collections"), Name.identifier("listOf")))
             .single { it.owner.regularParameters().singleOrNull()?.varargElementType != null }
     }
-    val arrayListClass: IrClassSymbol by lazy { classSymbol("java.util.ArrayList") }
-    val hashSetClass: IrClassSymbol by lazy { classSymbol("java.util.HashSet") }
-    val hashMapClass: IrClassSymbol by lazy { classSymbol("java.util.HashMap") }
+    val arrayListConstructor: IrConstructor by lazy { capacityConstructor("java.util.ArrayList") }
+    val hashSetConstructor: IrConstructor by lazy { capacityConstructor("java.util.HashSet") }
+    val hashMapConstructor: IrConstructor by lazy { capacityConstructor("java.util.HashMap") }
     val mutableMapPut: IrSimpleFunctionSymbol by lazy {
         pluginContext.irBuiltIns.mutableMapClass.owner.functions
             .single { it.name.asString() == "put" && it.regularParameters().size == 2 }.symbol
