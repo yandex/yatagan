@@ -22,22 +22,30 @@ import com.google.devtools.ksp.processing.KspGradleLogger
 import com.yandex.yatagan.processor.ksp.KspYataganProcessorProvider
 import org.jetbrains.kotlin.buildtools.api.CompilationResult
 import org.jetbrains.kotlin.buildtools.api.ExperimentalBuildToolsApi
+import com.sun.management.OperatingSystemMXBean
 import java.io.File
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
+import javax.tools.ToolProvider
+import kotlin.contracts.InvocationKind
+import kotlin.contracts.contract
 import kotlin.system.exitProcess
+
+private const val MaxSlotsPerSwitch = "yatagan.experimental.maxSlotsPerSwitch"
 
 /**
  * Compares the compilation of a generated [LargeGraph] with no processing, with KCP and with KSP.
  *
- * Arguments: `[classes] [iterations]`. The last iteration is the most representative one: JIT is warm by then, as it is
+ * Arguments: `[classes] [iterations] [compare with KSP]`. The last iteration is the most representative one: JIT is warm by then, as it is
  * in the Gradle and Kotlin daemons.
  */
 fun main(args: Array<String>) {
     val classes = args.getOrNull(0)?.toInt() ?: 3000
     val iterations = args.getOrNull(1)?.toInt() ?: 5
+    val withKsp = args.getOrNull(2)?.toBoolean() ?: true
     val directory = Files.createTempDirectory("yatagan-kcp-benchmark").toFile()
     try {
-        Benchmark(directory, classes).run(iterations)
+        Benchmark(directory, classes, withKsp).run(iterations)
     } finally {
         directory.deleteRecursively()
     }
@@ -49,6 +57,7 @@ fun main(args: Array<String>) {
 private class Benchmark(
     private val directory: File,
     private val classes: Int,
+    private val withKsp: Boolean,
 ) {
     private val lib = IncrementalModule(directory.resolve("lib"))
     private val appSources = directory.resolve("app-src")
@@ -58,37 +67,57 @@ private class Benchmark(
         lib.compileOrFail()
 
         repeat(iterations) { iteration ->
-            val plain = app("plain-$iteration").compileOrFail().elapsedMs
+            val plainModule = app("plain-$iteration", javac = true)
+            val plain = measure { plainModule.compileOrFail() }
 
             val report = directory.resolve("kcp-$iteration.txt")
             val kcpModule = app(
                 name = "kcp-$iteration",
                 "-Xplugin=${System.getProperty("com.yandex.yatagan.kcp.pluginJar")}",
                 "-P", "plugin:com.yandex.yatagan:yatagan.kcp.timingReport=$report",
+                "-P", "plugin:com.yandex.yatagan:$MaxSlotsPerSwitch=100",
             )
-            val kcp = kcpModule.compileOrFail().elapsedMs
+            val kcp = measure { kcpModule.compileOrFail() }
 
-            val ksp = System.nanoTime()
-            runKsp(directory.resolve("ksp-$iteration"))
-            val kspMs = (System.nanoTime() - ksp) / 1_000_000
-
-            println("iteration $iteration: plain kotlinc $plain ms, with KCP $kcp ms (+${kcp - plain}), KSP alone $kspMs ms")
+            println("iteration $iteration: plain kotlinc: $plain; kotlinc with KCP: $kcp")
             println(report.readText().prependIndent("    "))
+
+            if (withKsp) {
+                val kspOutput = directory.resolve("ksp-$iteration")
+                val ksp = measure { runKsp(kspOutput) }
+                val javac = measure { compileGeneratedJava(kspOutput, plainModule) }
+                println("iteration $iteration: KSP: $ksp; javac of its output: $javac")
+            }
 
             if (iteration == iterations - 1) {
                 val sibling = kcpModule.source("bench/Unrelated.kt")
                 sibling.writeText("package bench\n\nclass Unrelated")
-                println("incremental, unrelated class added: ${kcpModule.compileOrFail().run { "$elapsedMs ms, $compiledSources" }}")
+                measureIncremental("unrelated class added", kcpModule)
                 val node = kcpModule.source("bench/Node${classes - 4}.kt")
                 node.writeText(node.readText().replace("@Inject constructor(", "@Inject constructor(added: Node0, "))
-                val edited = kcpModule.compileOrFail()
-                println("incremental, constructor changed: ${edited.elapsedMs} ms, ${edited.compiledSources.size} files compiled")
+                measureIncremental("constructor changed", kcpModule)
             }
         }
     }
 
-    private fun app(name: String, vararg arguments: String): IncrementalModule {
-        val module = IncrementalModule(directory.resolve(name), listOf(lib), arguments.toList(), javac = false)
+    private fun measureIncremental(edit: String, module: IncrementalModule) {
+        val compiled: Set<String>
+        val cost = measure { compiled = module.compileOrFail().compiledSources }
+        println("incremental KCP, $edit: $cost, ${compiled.size} files compiled")
+    }
+
+    /** CPU time covers all threads, it is less sensitive to other work on the machine than the wall time. */
+    private inline fun measure(block: () -> Unit): String {
+        contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
+        val system = ManagementFactory.getOperatingSystemMXBean() as OperatingSystemMXBean
+        val wall = System.nanoTime()
+        val cpu = system.processCpuTime
+        block()
+        return "${(System.nanoTime() - wall) / 1_000_000} ms (cpu ${(system.processCpuTime - cpu) / 1_000_000} ms)"
+    }
+
+    private fun app(name: String, vararg arguments: String, javac: Boolean = false): IncrementalModule {
+        val module = IncrementalModule(directory.resolve(name), listOf(lib), arguments.toList(), javac)
         appSources.copyRecursively(module.source(""))
         return module
     }
@@ -97,6 +126,18 @@ private class Benchmark(
         check(it.result == CompilationResult.COMPILATION_SUCCESS) {
             it.log.lineSequence().filter { line -> line.startsWith("e: ") }.joinToString("\n")
         }
+    }
+
+    private fun compileGeneratedJava(output: File, app: IncrementalModule) {
+        val classpath = lib.outputs + app.outputs + IncrementalModule.libraries
+        val exitCode = ToolProvider.getSystemJavaCompiler().run(
+            null, null, null,
+            "-nowarn", "-proc:none", "--release", "11",
+            "-d", output.resolve("classes").apply { mkdirs() }.path,
+            "-classpath", classpath.joinToString(File.pathSeparator),
+            *output.resolve("java").walkTopDown().filter { it.isFile }.map { it.path }.toList().toTypedArray(),
+        )
+        check(exitCode == 0) { "javac failed" }
     }
 
     private fun runKsp(output: File) {
@@ -116,6 +157,7 @@ private class Benchmark(
             languageVersion = "2.3"
             apiVersion = "2.3"
             jvmTarget = "11"
+            processorOptions = mapOf(MaxSlotsPerSwitch to "100")
         }.build()
         val logger = KspGradleLogger(KspGradleLogger.LOGGING_LEVEL_ERROR)
         val exitCode = KotlinSymbolProcessing(config, listOf(KspYataganProcessorProvider()), logger).execute()

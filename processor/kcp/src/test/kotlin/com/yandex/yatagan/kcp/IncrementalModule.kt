@@ -75,9 +75,7 @@ internal class IncrementalModule(
             this[JvmSnapshotBasedIncrementalCompilationConfiguration.PRECISE_JAVA_TRACKING] = true
         }.build()
 
-        val startedAt = System.nanoTime()
         val result = execute { it.executeOperation(builder.build(), logger = logger) }
-        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
         if (result == CompilationResult.COMPILATION_SUCCESS) {
             if (javac) compileJava(sourceFiles.filter { it.extension == "java" }, classpath)
             snapshots = outputs.map { snapshot(it, directory.resolve("${it.name}.snapshot"), ClassSnapshotGranularity.CLASS_MEMBER_LEVEL) }
@@ -88,7 +86,6 @@ internal class IncrementalModule(
                 .flatMap { it.substringAfter(CompileIteration).split(", ") }
                 .mapTo(linkedSetOf()) { File(it).name },
             log = logger.lines.joinToString("\n"),
-            elapsedMs = elapsedMs,
         )
     }
 
@@ -108,7 +105,6 @@ internal class IncrementalModule(
         val result: CompilationResult,
         val compiledSources: Set<String>,
         val log: String,
-        val elapsedMs: Long,
     )
 
     private class RecordingLogger : KotlinLogger {
