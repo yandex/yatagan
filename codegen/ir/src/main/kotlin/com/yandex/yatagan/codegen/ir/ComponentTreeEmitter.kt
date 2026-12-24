@@ -229,7 +229,7 @@ internal class ComponentTreeEmitter(
                 isFinal = false
                 origin = YataganIrOrigin
             }
-            if (multiThread && ScopeModel.Reusable !in binding.scopes) {
+            if (multiThread) {
                 field.annotations += annotationCall(symbols.volatileAnnotationConstructor)
             }
             state.cacheFields[binding] = field
@@ -428,7 +428,7 @@ internal class ComponentTreeEmitter(
             }
             state.providerImpl = buildProviderClass(state, caching = false)
             val needsCachingProvider = graph.localBindings.any { (binding, usage) ->
-                binding.scopes.isEmpty() && binding.conditionScope != ConditionScope.Never &&
+                state.needsCachingLazy(binding) && binding.conditionScope != ConditionScope.Never &&
                         usage.lazy + usage.optionalLazy > 0
             }
             if (needsCachingProvider) {

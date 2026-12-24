@@ -91,10 +91,10 @@ internal fun ComponentTreeEmitter.accessKind(
 
         DependencyKind.Provider -> builder.newProvider(owner.providerImpl!!, comp(), owner.slotFor(binding))
 
-        DependencyKind.Lazy -> if (binding.scopes.isNotEmpty()) {
-            builder.newProvider(owner.providerImpl!!, comp(), owner.slotFor(binding))
-        } else {
+        DependencyKind.Lazy -> if (owner.needsCachingLazy(binding)) {
             builder.newProvider(owner.cachingProviderImpl!!, comp(), owner.slotFor(binding))
+        } else {
+            builder.newProvider(owner.providerImpl!!, comp(), owner.slotFor(binding))
         }
 
         DependencyKind.Optional, DependencyKind.OptionalLazy, DependencyKind.OptionalProvider ->

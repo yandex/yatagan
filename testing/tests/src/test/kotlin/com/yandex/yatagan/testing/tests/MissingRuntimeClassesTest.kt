@@ -31,6 +31,7 @@ class MissingRuntimeClassesTest(
         fun parameters() = compileTestDrivers(
             includeKsp = false,
             includeJap = false,
+            includeKcp = false,
         )
     }
 

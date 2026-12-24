@@ -26,6 +26,7 @@ import com.yandex.yatagan.core.model.ConditionModel
 import com.yandex.yatagan.core.model.DependencyKind
 import com.yandex.yatagan.core.model.ModuleModel
 import com.yandex.yatagan.core.model.NodeModel
+import com.yandex.yatagan.core.model.ScopeModel
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrConstructor
 import org.jetbrains.kotlin.ir.declarations.IrField
@@ -70,6 +71,9 @@ internal class GraphState(
     } ?: emptyList()
 
     fun slotFor(binding: Binding): Int = slots.getValue(binding)
+
+    fun needsCachingLazy(binding: Binding): Boolean = binding.scopes.isEmpty() ||
+            (graph.requiresSynchronizedAccess && ScopeModel.Reusable in binding.scopes)
 }
 
 internal class ProviderClass(
