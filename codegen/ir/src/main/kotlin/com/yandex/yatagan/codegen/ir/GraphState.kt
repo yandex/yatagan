@@ -48,6 +48,7 @@ internal class GraphState(
     val accessors = HashMap<Binding, IrSimpleFunction>()
     val cacheFields = HashMap<Binding, IrField>()
     var lockClass: IrClass? = null
+    val singleUseScoped: Set<Binding> = singleUseScopedBindings(graph)
     val optionalAccessors = HashMap<Pair<Binding, DependencyKind>, IrSimpleFunction>()
     val slots = LinkedHashMap<Binding, Int>()
 
@@ -72,7 +73,7 @@ internal class GraphState(
 
     fun slotFor(binding: Binding): Int = slots.getValue(binding)
 
-    fun isCached(binding: Binding): Boolean = binding.scopes.isNotEmpty()
+    fun isCached(binding: Binding): Boolean = binding.scopes.isNotEmpty() && binding !in singleUseScoped
 
     /** Reusable instances may be created concurrently. */
     fun needsLock(binding: Binding): Boolean =

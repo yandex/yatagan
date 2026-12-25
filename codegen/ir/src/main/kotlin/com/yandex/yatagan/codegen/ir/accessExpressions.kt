@@ -89,7 +89,12 @@ internal fun ComponentTreeEmitter.accessKind(
     return when (kind) {
         DependencyKind.Direct -> directAccessOn(builder, owner, comp, binding)
 
-        DependencyKind.Provider -> builder.newProvider(owner.providerImpl!!, comp(), owner.slotFor(binding))
+        // A single-use scoped binding has no cache of its own, so its provider has to keep the instance.
+        DependencyKind.Provider -> if (binding in owner.singleUseScoped) {
+            builder.newProvider(owner.cachingProviderImpl!!, comp(), owner.slotFor(binding))
+        } else {
+            builder.newProvider(owner.providerImpl!!, comp(), owner.slotFor(binding))
+        }
 
         DependencyKind.Lazy -> if (owner.needsCachingLazy(binding)) {
             builder.newProvider(owner.cachingProviderImpl!!, comp(), owner.slotFor(binding))
@@ -98,8 +103,10 @@ internal fun ComponentTreeEmitter.accessKind(
         }
 
         DependencyKind.Optional, DependencyKind.OptionalLazy, DependencyKind.OptionalProvider ->
-            builder.irCall(owner.optionalAccessors.getValue(binding to kind).symbol).apply {
-                dispatchReceiver = comp()
+            if (binding.conditionScope == ConditionScope.Never) emptyOptional(builder) else {
+                builder.irCall(owner.optionalAccessors.getValue(binding to kind).symbol).apply {
+                    dispatchReceiver = comp()
+                }
             }
     }
 }

@@ -386,11 +386,11 @@ internal class ComponentTreeEmitter(
                 state.slots.getOrPut(binding) { state.slots.size }
             }
             for ((kind, count) in listOf(
-                DependencyKind.Optional to usage.optional,
+                DependencyKind.Optional to usage.optional - usage.optionalLazy - usage.optionalProvider,
                 DependencyKind.OptionalLazy to usage.optionalLazy,
                 DependencyKind.OptionalProvider to usage.optionalProvider,
             )) {
-                if (count > 0) {
+                if (alive && count > 0) {
                     state.optionalAccessors[binding to kind] = state.implClass.addFunction(
                         name = "optOf${state.optionalAccessors.size}",
                         returnType = symbols.optionalClass.typeWith(irBuiltIns.anyType),
@@ -423,8 +423,9 @@ internal class ComponentTreeEmitter(
             }
             state.providerImpl = buildProviderClass(state, caching = false)
             val needsCachingProvider = graph.localBindings.any { (binding, usage) ->
-                state.needsCachingLazy(binding) && binding.conditionScope != ConditionScope.Never &&
-                        usage.lazy + usage.optionalLazy > 0
+                binding.conditionScope != ConditionScope.Never &&
+                        (state.needsCachingLazy(binding) && usage.lazy > 0 ||
+                                binding in state.singleUseScoped && usage.provider > 0)
             }
             if (needsCachingProvider) {
                 state.cachingProviderImpl = buildProviderClass(state, caching = true)

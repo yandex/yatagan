@@ -359,7 +359,7 @@ internal fun ComponentTreeEmitter.emitOptionalAccessor(
                 emptyOptional(this),
             ))
 
-            else -> +irReturn(emptyOptional(this))
+            else -> error("not reached")
         }
     }
 }

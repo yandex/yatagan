@@ -895,6 +895,78 @@ class YataganKcpIntegrationTest {
         assertThat(result).isEqualTo("1 2")
     }
 
+    @Test
+    fun `scoped binding with a single dependent is created once`() {
+        val result = compileAndRun("""
+            @file:OptIn(ConditionsApi::class)
+            package test
+
+            import com.yandex.yatagan.*
+            import javax.inject.Inject
+            import javax.inject.Provider
+            import javax.inject.Singleton
+
+            val created = mutableListOf<String>()
+            open class Counted { init { created += javaClass.simpleName } }
+
+            @Singleton class InDirect @Inject constructor() : Counted()
+            @Singleton class InProvider @Inject constructor() : Counted()
+            @Singleton class InLazy @Inject constructor() : Counted()
+            @Singleton class InTransitive @Inject constructor() : Counted()
+            @Singleton class InFactory @Inject constructor() : Counted()
+            @Singleton class InSpawned @Inject constructor() : Counted()
+            @Singleton class InReusable @Inject constructor() : Counted()
+            @Singleton class Flags @Inject constructor() : Counted() {
+                val isA get() = true
+                val isB get() = true
+
+                @AllConditions(Condition(Flags::class, "isA"), Condition(Flags::class, "isB"))
+                annotation class Both
+            }
+
+            class Transitive @Inject constructor(val value: InTransitive)
+            class Spawned @Inject constructor(val value: InSpawned)
+            class Produced @AssistedInject constructor(@Assisted val number: Int, val value: InFactory)
+            @AssistedFactory interface Factory { fun create(number: Int): Produced }
+            @Reusable class Shared @Inject constructor(val value: InReusable)
+            @Conditional(Flags.Both::class) class Guarded @Inject constructor()
+
+            @Singleton class Holder @Inject constructor(
+                val direct: InDirect,
+                val provider: Provider<InProvider>,
+                val lazy: Lazy<InLazy>,
+                val transitive: Transitive,
+                val spawned: Provider<Spawned>,
+                val factory: Factory,
+            )
+
+            @Singleton
+            @Component(multiThreadAccess = true)
+            interface TestComponent {
+                val holder: Holder
+                val shared: Shared
+                val guarded: Optional<Guarded>
+            }
+
+            fun test(): String {
+                val component = Yatagan.create(TestComponent::class.java)
+                val cached = component.javaClass.declaredMethods.count { it.name.startsWith("cache") && !it.name.startsWith("cacheSlow") }
+                repeat(2) {
+                    val holder = component.holder
+                    check(holder.provider.get() === holder.provider.get())
+                    check(holder.lazy.get() === holder.lazy.get())
+                    check(holder.spawned.get() !== holder.spawned.get())
+                    holder.factory.create(1)
+                    component.shared
+                    check(component.guarded.isPresent)
+                }
+                return created.sorted().joinToString() + ": " + cached
+            }
+        """.trimIndent())
+        assertThat(result)
+            .isEqualTo("Flags, InDirect, InFactory, InLazy, InProvider, InReusable, InSpawned, InTransitive: 6")
+    }
+
     private fun compileAndRun(source: String, additionalArguments: List<String> = emptyList()): String {
         val result = compile(source, additionalArguments)
         assertThat(result.exitCode)
