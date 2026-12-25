@@ -74,7 +74,7 @@ internal fun ComponentTreeEmitter.access(
     val (node, kind) = dependency
     val binding = inside.graph.resolveBinding(node)
     val raw = accessKind(builder, inside, thisExpr, binding, kind)
-    return if (expectedType != null) builder.irAs(raw, expectedType) else raw
+    return if (expectedType != null) builder.irCastIfNeeded(raw, expectedType) else raw
 }
 
 internal fun ComponentTreeEmitter.accessKind(
@@ -115,9 +115,9 @@ private fun ComponentTreeEmitter.directAccessOn(
         builder.irGetField(comp(), owner.dependencyFields.getValue(binding.dependency))
     is ComponentInstanceBinding -> comp()
     is EmptyBinding -> unsupported("direct access to a missing binding: $binding")
-    else -> builder.irCall(owner.accessors.getValue(binding).symbol).apply {
-        dispatchReceiver = comp()
-    }
+    else -> owner.accessors[binding]?.let { accessor ->
+        builder.irCall(accessor.symbol).apply { dispatchReceiver = comp() }
+    } ?: creationExpression(builder, owner, binding, comp)
 }
 
 internal fun ComponentTreeEmitter.directAccess(
@@ -142,7 +142,7 @@ internal fun ComponentTreeEmitter.componentExpression(
     return builder.irGetField(thisExpr(), field)
 }
 
-/** Creation expression for a binding; only ever emitted inside the binding owner's impl. */
+/** Creation expression for a binding; [thisExpr] yields the binding owner's impl. */
 internal fun ComponentTreeEmitter.creationExpression(
     builder: IrBuilderWithScope,
     owner: GraphState,

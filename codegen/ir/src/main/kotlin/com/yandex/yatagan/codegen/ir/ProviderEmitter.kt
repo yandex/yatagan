@@ -31,7 +31,6 @@ import org.jetbrains.kotlin.ir.builders.declarations.addField
 import org.jetbrains.kotlin.ir.builders.declarations.addFunction
 import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
 import org.jetbrains.kotlin.ir.builders.declarations.buildClass
-import org.jetbrains.kotlin.ir.builders.irAs
 import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irBlockBody
 import org.jetbrains.kotlin.ir.builders.irBranch
@@ -155,7 +154,11 @@ internal fun ComponentTreeEmitter.buildProviderClass(state: GraphState, caching:
 internal fun ComponentTreeEmitter.emitCachePair(state: GraphState, binding: Binding) {
     val field = state.cacheFields.getValue(binding)
     val fast = state.accessors.getValue(binding)
-    val slow = state.cacheSlowMethods.getValue(binding)
+    val slow = state.cacheSlowMethods[binding]
+    if (slow == null) {
+        emitCacheBody(state, binding, fast)
+        return
+    }
 
     fast.body = builderFor(fast.symbol).irBlockBody {
         val receiver = fast.dispatchReceiverParameter!!
@@ -165,11 +168,15 @@ internal fun ComponentTreeEmitter.emitCachePair(state: GraphState, binding: Bind
             irEqualsNull(irGet(local)),
             irSet(local, irCall(slow.symbol).apply { dispatchReceiver = irGet(receiver) }),
         )
-        +irReturn(irGet(local))
+        +irReturn(irCastIfNeeded(irGet(local), fast.returnType))
     }
+    emitCacheBody(state, binding, slow)
+}
 
-    slow.body = builderFor(slow.symbol).irBlockBody {
-        val receiver = slow.dispatchReceiverParameter!!
+private fun ComponentTreeEmitter.emitCacheBody(state: GraphState, binding: Binding, function: IrSimpleFunction) {
+    val field = state.cacheFields.getValue(binding)
+    function.body = builderFor(function.symbol).irBlockBody {
+        val receiver = function.dispatchReceiverParameter!!
         val local = irTemporary(irGetField(irGet(receiver), field), nameHint = "local", isMutable = true)
         +irIfThen(
             irBuiltIns.unitType,
@@ -180,7 +187,7 @@ internal fun ComponentTreeEmitter.emitCachePair(state: GraphState, binding: Bind
                 +irSetField(irGet(receiver), field, irGet(local))
             },
         )
-        +irReturn(irGet(local))
+        +irReturn(irCastIfNeeded(irGet(local), function.returnType))
     }
 }
 
@@ -211,13 +218,13 @@ internal fun ComponentTreeEmitter.emitSwitch(state: GraphState, switchFn: IrSimp
         val branches = nestedFns.mapIndexed { index, nestedFn ->
             irBranch(
                 irEquals(irGet(chunkIndex), irInt(index)),
-                irCall(nestedFn.symbol).apply {
+                irReturn(irCall(nestedFn.symbol).apply {
                     dispatchReceiver = irGet(switchFn.dispatchReceiverParameter!!)
                     arguments[regularArgumentOffset(nestedFn)] = slotOp(symbols.intRem)
-                },
+                }),
             )
         } + irElseBranch(throwAssertionError(this))
-        +irReturn(irWhen(irBuiltIns.anyNType, branches))
+        +irWhen(irBuiltIns.nothingType, branches)
     }
 }
 
@@ -236,10 +243,10 @@ private fun ComponentTreeEmitter.emitSwitchForChunk(
         val branches = chunk.mapIndexed { slot, binding ->
             irBranch(
                 irEquals(irGet(slotParam), irInt(slot)),
-                directAccess(this, state, { irGet(switchFn.dispatchReceiverParameter!!) }, binding),
+                irReturn(directAccess(this, state, { irGet(switchFn.dispatchReceiverParameter!!) }, binding)),
             )
         } + irElseBranch(throwAssertionError(this))
-        +irReturn(irWhen(irBuiltIns.anyNType, branches))
+        +irWhen(irBuiltIns.nothingType, branches)
     }
 }
 
@@ -310,7 +317,7 @@ internal fun ComponentTreeEmitter.emitOptionalAccessor(
             irCall(symbols.optionalOf.symbol).apply {
                 dispatchReceiver = irGetObject(symbols.optionalCompanion.symbol)
                 typeArguments[0] = irBuiltIns.anyType
-                arguments[regularArgumentOffset(symbols.optionalOf)] = irAs(
+                arguments[regularArgumentOffset(symbols.optionalOf)] = irCastIfNeeded(
                     accessKind(
                         builder = this@irBlockBody,
                         inside = state,

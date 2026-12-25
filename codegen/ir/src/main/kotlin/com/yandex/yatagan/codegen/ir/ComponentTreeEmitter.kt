@@ -64,12 +64,15 @@ import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.impl.IrInstanceInitializerCallImpl
+import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
 import org.jetbrains.kotlin.ir.symbols.IrFieldSymbol
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.defaultType
 import org.jetbrains.kotlin.ir.types.makeNullable
+import org.jetbrains.kotlin.ir.types.starProjectedType
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.addChild
 import org.jetbrains.kotlin.ir.util.constructors
@@ -364,16 +367,17 @@ internal class ComponentTreeEmitter(
         val graph = state.graph
         for ((binding, usage) in graph.localBindings) {
             val alive = binding.conditionScope != ConditionScope.Never
-            if (alive && needsAccessor(binding)) {
+            if (alive && needsAccessor(binding, usage)) {
                 val scoped = binding.scopes.isNotEmpty()
                 state.accessors[binding] = state.implClass.addFunction(
                     name = "${if (scoped) "cache" else "access"}${state.accessors.size}",
-                    returnType = irBuiltIns.anyNType,
+                    returnType = accessorType(binding),
                     modality = Modality.FINAL,
                     visibility = DescriptorVisibilities.PUBLIC,
                     origin = YataganIrOrigin,
                 )
-                if (scoped) {
+                // Reusable instances may be created concurrently, so only the other scopes need a synchronized method.
+                if (scoped && graph.requiresSynchronizedAccess && ScopeModel.Reusable !in binding.scopes) {
                     val slow = state.implClass.addFunction(
                         name = "cacheSlow${state.cacheSlowMethods.size}",
                         returnType = irBuiltIns.anyNType,
@@ -381,9 +385,7 @@ internal class ComponentTreeEmitter(
                         visibility = DescriptorVisibilities.PRIVATE,
                         origin = YataganIrOrigin,
                     )
-                    if (graph.requiresSynchronizedAccess && ScopeModel.Reusable !in binding.scopes) {
-                        slow.annotations += annotationCall(symbols.synchronizedAnnotationConstructor)
-                    }
+                    slow.annotations += annotationCall(symbols.synchronizedAnnotationConstructor)
                     state.cacheSlowMethods[binding] = slow
                 }
             }
@@ -437,12 +439,23 @@ internal class ComponentTreeEmitter(
         }
     }
 
-    private fun needsAccessor(binding: Binding): Boolean = when (binding) {
+    /** An unscoped binding is created in place if that does not duplicate the creation of its dependencies. */
+    private fun needsAccessor(binding: Binding, usage: BindingGraph.BindingUsage): Boolean = when (binding) {
         is InstanceBinding, is ComponentInstanceBinding, is EmptyBinding,
         is ComponentDependencyBinding,
             -> false
 
-        else -> true
+        else -> binding.scopes.isNotEmpty() || binding.dependencies.isNotEmpty() && run {
+            val usedInSwitch = usage.lazy + usage.provider + usage.optionalLazy + usage.optionalProvider > 0
+            usage.direct + (if (usedInSwitch) 1 else 0) + (if (usage.optional > 0) 1 else 0) > 1
+        }
+    }
+
+    private fun accessorType(binding: Binding): IrType {
+        val target = binding.target.type.asBoxed().declaration.platformModel as? IrClassSymbol
+        // Methods that return a value class get mangled names and unboxed results.
+        if (target == null || target.owner.isValue) return irBuiltIns.anyNType
+        return target.starProjectedType.makeNullable()
     }
 
     private fun emitBodies(state: GraphState) {
@@ -454,14 +467,14 @@ internal class ComponentTreeEmitter(
         emitStaticEntries(state)
 
         for (binding in state.graph.localBindings.keys) {
-            if (binding.conditionScope == ConditionScope.Never || !needsAccessor(binding)) continue
+            val accessor = state.accessors[binding] ?: continue
             if (binding.scopes.isNotEmpty()) {
                 emitCachePair(state, binding)
             } else {
-                val accessor = state.accessors.getValue(binding)
                 accessor.body = builderFor(accessor.symbol).irBlockBody {
-                    +irReturn(creationExpression(this, state, binding,
-                        thisExpr = { irGet(accessor.dispatchReceiverParameter!!) }))
+                    val instance = creationExpression(this, state, binding,
+                        thisExpr = { irGet(accessor.dispatchReceiverParameter!!) })
+                    +irReturn(irCastIfNeeded(instance, accessor.returnType))
                 }
             }
         }

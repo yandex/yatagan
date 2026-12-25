@@ -26,7 +26,6 @@ import com.yandex.yatagan.core.model.DependencyKind
 import com.yandex.yatagan.lang.Annotation as LangAnnotation
 import com.yandex.yatagan.lang.Type
 import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
-import org.jetbrains.kotlin.ir.builders.irAs
 import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irBoolean
 import org.jetbrains.kotlin.ir.builders.irByte
@@ -76,7 +75,7 @@ internal fun ComponentTreeEmitter.multiBindingExpression(
             +irCall(symbols.mutableCollectionAddAll).apply {
                 dispatchReceiver = irGet(collection)
                 arguments[regularArgumentOffset(symbols.mutableCollectionAddAll.owner)] =
-                    irAs(upstreamAccess, irBuiltIns.collectionClass.typeWith(irBuiltIns.anyNType))
+                    irCastIfNeeded(upstreamAccess, irBuiltIns.collectionClass.typeWith(irBuiltIns.anyNType))
             }
         }
         for ((node, contributionType) in binding.contributions) {
@@ -95,7 +94,7 @@ internal fun ComponentTreeEmitter.multiBindingExpression(
                 MultiBinding.ContributionType.Collection -> irCall(symbols.mutableCollectionAddAll).apply {
                     dispatchReceiver = irGet(collection)
                     arguments[regularArgumentOffset(symbols.mutableCollectionAddAll.owner)] =
-                        irAs(value, irBuiltIns.collectionClass.typeWith(irBuiltIns.anyNType))
+                        irCastIfNeeded(value, irBuiltIns.collectionClass.typeWith(irBuiltIns.anyNType))
                 }
             }
             when (val scope = contributionBinding.conditionScope) {
@@ -134,7 +133,7 @@ internal fun ComponentTreeEmitter.mapBindingExpression(
             )
             +irCall(symbols.mutableMapPutAll).apply {
                 dispatchReceiver = irGet(map)
-                arguments[regularArgumentOffset(symbols.mutableMapPutAll.owner)] = irAs(
+                arguments[regularArgumentOffset(symbols.mutableMapPutAll.owner)] = irCastIfNeeded(
                     upstreamAccess,
                     irBuiltIns.mapClass.typeWith(irBuiltIns.anyNType, irBuiltIns.anyNType),
                 )

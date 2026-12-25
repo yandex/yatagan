@@ -79,7 +79,7 @@ internal fun ComponentTreeEmitter.literalEvaluation(
 ): IrExpression {
     var value: IrExpression? = if (literal.requiresInstance) {
         val rootBinding = owner.graph.resolveBinding(literal.root)
-        builder.irAs(
+        builder.irCastIfNeeded(
             accessKind(builder, owner, thisExpr, rootBinding, DependencyKind.Direct),
             literal.root.type.toIrType(),
         )

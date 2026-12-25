@@ -734,6 +734,76 @@ class YataganKcpIntegrationTest {
             .isEqualTo("switchAccess, switchAccess\$0, switchAccess\$1, switchAccess\$2")
     }
 
+    @Test
+    fun `bindings are created in place unless they are cached or shared`() {
+        val chain = 300
+        val methods = compileAndRun("""
+            package test
+
+            import com.yandex.yatagan.Component
+            import com.yandex.yatagan.Module
+            import com.yandex.yatagan.Provides
+            import com.yandex.yatagan.Yatagan
+            import javax.inject.Inject
+            import javax.inject.Named
+            import javax.inject.Provider
+            import javax.inject.Singleton
+
+            @JvmInline value class Id(val value: String)
+
+            class Leaf @Inject constructor()
+            class SingleUse @Inject constructor(val leaf: Leaf)
+            class Shared @Inject constructor(val leaf: Leaf)
+            class Holder @Inject constructor(
+                val single: SingleUse,
+                val shared: Shared,
+                val sharedProvider: Provider<Shared>,
+                @Named("shared") val number: Int,
+                @Named("shared") val boxed: Provider<Int>,
+                @Named("cached") val cached: Long,
+                val array: Array<String>,
+                val id: Id,
+            )
+
+            class Link0 @Inject constructor(val leaf: Leaf)
+            ${(1..chain).joinToString("\n            ") { "class Link$it @Inject constructor(val previous: Link${it - 1})" }}
+
+            @Module
+            class Values {
+                var created = 0
+                @Provides @Named("shared") fun number(leaf: Leaf): Int = 5
+                @Provides @Named("cached") @Singleton fun cached(leaf: Leaf): Long = (++created).toLong()
+                @Provides fun array(leaf: Leaf): Array<String> = arrayOf("a")
+                @Provides fun id(leaf: Leaf): Id = Id("id")
+            }
+
+            @Singleton
+            @Component(modules = [Values::class])
+            interface TestComponent {
+                val holder: Holder
+                @get:Named("cached") val cached: Long
+                val array: Array<String>
+                val id: Id
+                val chain: Link$chain
+            }
+
+            fun test(): String {
+                val component = Yatagan.create(TestComponent::class.java)
+                val holder = component.holder
+                check(holder.shared !== holder.sharedProvider.get()) { "unscoped binding must not be cached" }
+                check(holder.number == 5 && holder.boxed.get() == 5) { "primitive provision broken" }
+                check(holder.cached == 1L && component.cached == 1L) { "cached primitive broken" }
+                check(holder.array[0] == "a" && component.array !== component.array) { "array provision broken" }
+                check(holder.id == Id("id") && component.id == Id("id")) { "value class provision broken" }
+                check(component.chain.previous !== component.chain.previous) { "chain must not be cached" }
+                return component.javaClass.declaredMethods.filter { it.name.startsWith("access") || it.name.startsWith("cache") }
+                    .map { it.name.replace(Regex("[0-9]+"), "") + ":" + it.returnType.simpleName }.sorted().joinToString()
+            }
+        """.trimIndent())
+        assertThat(methods)
+            .isEqualTo("access:Integer, access:Object, access:Object, access:Shared, cache:Long")
+    }
+
     private fun compileAndRun(source: String, additionalArguments: List<String> = emptyList()): String {
         val result = compile(source, additionalArguments)
         assertThat(result.exitCode)

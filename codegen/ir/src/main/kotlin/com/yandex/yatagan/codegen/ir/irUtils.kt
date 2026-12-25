@@ -33,6 +33,7 @@ import org.jetbrains.kotlin.ir.builders.declarations.addProperty
 import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
 import org.jetbrains.kotlin.ir.builders.irAnnotation
 import org.jetbrains.kotlin.ir.builders.irCall
+import org.jetbrains.kotlin.ir.builders.irImplicitCast
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOriginImpl
 import org.jetbrains.kotlin.ir.declarations.IrFunction
@@ -53,9 +54,11 @@ import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeProjection
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.defaultType
+import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.copyTo
 import org.jetbrains.kotlin.ir.util.defaultType
+import org.jetbrains.kotlin.ir.util.isSubclassOf
 import org.jetbrains.kotlin.name.Name
 
 internal val YataganIrOrigin = IrDeclarationOriginImpl("YATAGAN_GRAPH_IR")
@@ -163,6 +166,15 @@ internal fun ComponentTreeEmitter.irJavaClassLiteral(
             it.kind == IrParameterKind.ExtensionReceiver
         }] = kClassReference
     }
+}
+
+/** Unlike `irAs`, does not check for null: the reference backends do not do it either. */
+internal fun IrBuilderWithScope.irCastIfNeeded(value: IrExpression, type: IrType): IrExpression {
+    val valueClass = value.type.classOrNull?.owner
+    val targetClass = type.classOrNull?.owner
+    val isUpcast = valueClass != null && targetClass != null &&
+            value.type.makeNotNull() !in context.irBuiltIns.primitiveIrTypes && valueClass.isSubclassOf(targetClass)
+    return if (isUpcast) value else irImplicitCast(value, type)
 }
 
 internal fun ComponentTreeEmitter.builderFor(symbol: IrSymbol): DeclarationIrBuilder =
