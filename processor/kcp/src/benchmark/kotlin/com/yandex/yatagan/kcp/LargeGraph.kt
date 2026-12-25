@@ -260,7 +260,7 @@ ${appBindings()}
         }
 
         @RootScope
-        @Component(modules = [RootModule$root::class, ${(0 until modules).joinToString { "Module$it::class, JavaModule$it::class" }}])
+        @Component(multiThreadAccess = true, modules = [RootModule$root::class, ${(0 until modules).joinToString { "Module$it::class, JavaModule$it::class" }}])
         interface Root$root {
             val contributions: List<Contribution>
             val contributionsByName: Map<String, Contribution>
