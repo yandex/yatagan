@@ -71,16 +71,19 @@ private class Benchmark(
             val plain = measure { plainModule.compileOrFail() }
 
             val report = directory.resolve("kcp-$iteration.txt")
+            val compilerReport = directory.resolve("compiler-$iteration.txt")
             val kcpModule = app(
                 name = "kcp-$iteration",
                 "-Xplugin=${System.getProperty("com.yandex.yatagan.kcp.pluginJar")}",
                 "-P", "plugin:com.yandex.yatagan:yatagan.kcp.timingReport=$report",
                 "-P", "plugin:com.yandex.yatagan:$MaxSlotsPerSwitch=100",
+                "-Xdump-perf=$compilerReport",
             )
             val kcp = measure { kcpModule.compileOrFail() }
 
             println("iteration $iteration: plain kotlinc: $plain; kotlinc with KCP: $kcp")
             println(report.readText().prependIndent("    "))
+            println(compilerReport.readText().prependIndent("    "))
 
             if (withKsp) {
                 val kspOutput = directory.resolve("ksp-$iteration")
