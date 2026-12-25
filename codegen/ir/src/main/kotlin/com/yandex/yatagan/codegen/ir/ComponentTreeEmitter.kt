@@ -37,7 +37,6 @@ import com.yandex.yatagan.core.model.ComponentFactoryModel
 import com.yandex.yatagan.core.model.ConditionScope
 import com.yandex.yatagan.core.model.DependencyKind
 import com.yandex.yatagan.core.model.ModuleModel
-import com.yandex.yatagan.core.model.ScopeModel
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
@@ -54,6 +53,7 @@ import org.jetbrains.kotlin.ir.builders.irCall
 import org.jetbrains.kotlin.ir.builders.irCallConstructor
 import org.jetbrains.kotlin.ir.builders.irDelegatingConstructorCall
 import org.jetbrains.kotlin.ir.builders.irEqualsNull
+import org.jetbrains.kotlin.ir.builders.irExprBody
 import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irIfThenElse
 import org.jetbrains.kotlin.ir.builders.irReturn
@@ -86,7 +86,7 @@ internal class ComponentTreeEmitter(
     private val rootGraph: BindingGraph,
     internal val options: IrComponentEmitter.Options,
 ) {
-    internal val symbols = RuntimeSymbols(pluginContext, pluginContext.finderForSource(targetFile))
+    internal val symbols = RuntimeSymbols(pluginContext, pluginContext.finderForSource(targetFile), targetFile.module)
     internal val irBuiltIns = pluginContext.irBuiltIns
     internal val states = LinkedHashMap<BindingGraph, GraphState>()
 
@@ -224,7 +224,7 @@ internal class ComponentTreeEmitter(
         }
         val multiThread = graph.requiresSynchronizedAccess
         for (binding in graph.localBindings.keys) {
-            if (binding.scopes.isEmpty() || binding.conditionScope == ConditionScope.Never) continue
+            if (!state.isCached(binding) || binding.conditionScope == ConditionScope.Never) continue
             val field = implClass.addField {
                 name = Name.identifier("c${state.cacheFields.size}")
                 type = irBuiltIns.anyNType
@@ -234,6 +234,12 @@ internal class ComponentTreeEmitter(
             }
             if (multiThread) {
                 field.annotations += annotationCall(symbols.volatileAnnotationConstructor)
+            }
+            if (state.needsLock(binding)) {
+                val lockClass = state.lockClass ?: buildLockClass(state).also { state.lockClass = it }
+                field.initializer = with(builderFor(field.symbol)) {
+                    irExprBody(irCallConstructor(lockClass.constructors.single().symbol, emptyList()))
+                }
             }
             state.cacheFields[binding] = field
         }
@@ -367,27 +373,14 @@ internal class ComponentTreeEmitter(
         val graph = state.graph
         for ((binding, usage) in graph.localBindings) {
             val alive = binding.conditionScope != ConditionScope.Never
-            if (alive && needsAccessor(binding, usage)) {
-                val scoped = binding.scopes.isNotEmpty()
+            if (alive && needsAccessor(state, binding, usage)) {
                 state.accessors[binding] = state.implClass.addFunction(
-                    name = "${if (scoped) "cache" else "access"}${state.accessors.size}",
+                    name = "${if (state.isCached(binding)) "cache" else "access"}${state.accessors.size}",
                     returnType = accessorType(binding),
                     modality = Modality.FINAL,
                     visibility = DescriptorVisibilities.PUBLIC,
                     origin = YataganIrOrigin,
                 )
-                // Reusable instances may be created concurrently, so only the other scopes need a synchronized method.
-                if (scoped && graph.requiresSynchronizedAccess && ScopeModel.Reusable !in binding.scopes) {
-                    val slow = state.implClass.addFunction(
-                        name = "cacheSlow${state.cacheSlowMethods.size}",
-                        returnType = irBuiltIns.anyNType,
-                        modality = Modality.FINAL,
-                        visibility = DescriptorVisibilities.PRIVATE,
-                        origin = YataganIrOrigin,
-                    )
-                    slow.annotations += annotationCall(symbols.synchronizedAnnotationConstructor)
-                    state.cacheSlowMethods[binding] = slow
-                }
             }
             if (alive && usage.lazy + usage.provider + usage.optionalLazy + usage.optionalProvider > 0) {
                 state.slots.getOrPut(binding) { state.slots.size }
@@ -439,13 +432,17 @@ internal class ComponentTreeEmitter(
         }
     }
 
-    /** An unscoped binding is created in place if that does not duplicate the creation of its dependencies. */
-    private fun needsAccessor(binding: Binding, usage: BindingGraph.BindingUsage): Boolean = when (binding) {
+    /** A binding without a cache is created in place if that does not duplicate the creation of its dependencies. */
+    private fun needsAccessor(
+        state: GraphState,
+        binding: Binding,
+        usage: BindingGraph.BindingUsage,
+    ): Boolean = when (binding) {
         is InstanceBinding, is ComponentInstanceBinding, is EmptyBinding,
         is ComponentDependencyBinding,
             -> false
 
-        else -> binding.scopes.isNotEmpty() || binding.dependencies.isNotEmpty() && run {
+        else -> state.isCached(binding) || binding.dependencies.isNotEmpty() && run {
             val usedInSwitch = usage.lazy + usage.provider + usage.optionalLazy + usage.optionalProvider > 0
             usage.direct + (if (usedInSwitch) 1 else 0) + (if (usage.optional > 0) 1 else 0) > 1
         }
@@ -468,8 +465,8 @@ internal class ComponentTreeEmitter(
 
         for (binding in state.graph.localBindings.keys) {
             val accessor = state.accessors[binding] ?: continue
-            if (binding.scopes.isNotEmpty()) {
-                emitCachePair(state, binding)
+            if (state.isCached(binding)) {
+                emitCacheBody(state, binding)
             } else {
                 accessor.body = builderFor(accessor.symbol).irBlockBody {
                     val instance = creationExpression(this, state, binding,

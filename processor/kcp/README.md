@@ -22,8 +22,10 @@ Everything the shared `:testing:tests` corpus covers, at parity with KSP for Kot
 - All binding kinds: provisions, `@Binds` aliases and alternatives, inject constructors, instance and
   module-instance inputs, component dependencies, member injectors, List/Set/Map multibindings
   (including `@IntoMap` with primitive, `String`, `Class` and enum keys), `Lazy`/`Provider`/`Optional`,
-  scoped caching (`@Volatile` field plus synchronized double-checked locking), `multiThreadAccess`
-  and thread-checker assertions.
+  scoped caching, `multiThreadAccess` and thread-checker assertions. With `multiThreadAccess`, every
+  cached binding has its own lock, as in KAPT/KSP: the `@Volatile` cache field starts with an
+  `UninitializedLock` object, and the instance is created in a `synchronized` block on that object.
+  `@Reusable` bindings are published through a `@Volatile` field without a lock.
 - Assisted inject, including generic assisted factories (`Factory<T>` used as `Factory<Concrete>`).
 - Runtime conditions and variants: eager `boolean` fields plus lazy tri-state accessors,
   short-circuit boolean expression chains, cross-graph literal routing, conditional multibinding

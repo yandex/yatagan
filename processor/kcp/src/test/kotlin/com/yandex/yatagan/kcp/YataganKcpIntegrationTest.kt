@@ -804,6 +804,97 @@ class YataganKcpIntegrationTest {
             .isEqualTo("access:Integer, access:Object, access:Object, access:Shared, cache:Long")
     }
 
+    @Test
+    fun `cached bindings of a multi-threaded component do not block each other`() {
+        val result = compileAndRun("""
+            package test
+
+            import com.yandex.yatagan.Component
+            import com.yandex.yatagan.Yatagan
+            import java.util.concurrent.CountDownLatch
+            import java.util.concurrent.TimeUnit
+            import javax.inject.Inject
+            import javax.inject.Singleton
+            import kotlin.concurrent.thread
+
+            val firstIsBeingCreated = CountDownLatch(1)
+            val secondIsObtained = CountDownLatch(1)
+
+            @Singleton class First @Inject constructor() {
+                val sawSecond: Boolean
+
+                init {
+                    firstIsBeingCreated.countDown()
+                    sawSecond = secondIsObtained.await(5, TimeUnit.SECONDS)
+                }
+            }
+            @Singleton class Second @Inject constructor()
+
+            @Singleton
+            @Component(multiThreadAccess = true)
+            interface TestComponent {
+                val first: First
+                val second: Second
+            }
+
+            fun test(): String {
+                val component = Yatagan.create(TestComponent::class.java)
+                thread(isDaemon = true) {
+                    firstIsBeingCreated.await()
+                    component.second
+                    secondIsObtained.countDown()
+                }
+                return component.first.sawSecond.toString()
+            }
+        """.trimIndent())
+        assertThat(result).isEqualTo("true")
+    }
+
+    @Test
+    fun `cached binding of a multi-threaded component is created once and retried after a failure`() {
+        val result = compileAndRun("""
+            package test
+
+            import com.yandex.yatagan.Component
+            import com.yandex.yatagan.Yatagan
+            import java.util.concurrent.Callable
+            import java.util.concurrent.CountDownLatch
+            import java.util.concurrent.Executors
+            import java.util.concurrent.TimeUnit
+            import java.util.concurrent.atomic.AtomicInteger
+            import javax.inject.Inject
+            import javax.inject.Singleton
+
+            val attempts = AtomicInteger()
+
+            @Singleton class Cached @Inject constructor() {
+                init {
+                    if (attempts.incrementAndGet() == 1) throw IllegalStateException("first attempt")
+                    Thread.sleep(100)
+                }
+            }
+
+            @Singleton
+            @Component(multiThreadAccess = true)
+            interface TestComponent {
+                val cached: Cached
+            }
+
+            fun test(): String {
+                val component = Yatagan.create(TestComponent::class.java)
+                check(runCatching { component.cached }.exceptionOrNull() is IllegalStateException)
+                val executor = Executors.newFixedThreadPool(8) { Thread(it).apply { isDaemon = true } }
+                val start = CountDownLatch(1)
+                val instances = List(8) { executor.submit(Callable { start.await(); component.cached }) }
+                start.countDown()
+                val distinct = instances.map { it.get(5, TimeUnit.SECONDS) }.distinctBy { System.identityHashCode(it) }
+                executor.shutdown()
+                return "${'$'}{distinct.size} ${'$'}{attempts.get()}"
+            }
+        """.trimIndent())
+        assertThat(result).isEqualTo("1 2")
+    }
+
     private fun compileAndRun(source: String, additionalArguments: List<String> = emptyList()): String {
         val result = compile(source, additionalArguments)
         assertThat(result.exitCode)

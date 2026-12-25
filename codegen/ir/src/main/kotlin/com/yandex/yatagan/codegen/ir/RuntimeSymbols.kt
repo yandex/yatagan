@@ -20,14 +20,19 @@ package com.yandex.yatagan.codegen.ir
 
 import org.jetbrains.kotlin.backend.common.extensions.DeclarationFinder
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
+import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
+import org.jetbrains.kotlin.ir.builders.declarations.buildFun
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrConstructor
+import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
+import org.jetbrains.kotlin.ir.declarations.impl.IrExternalPackageFragmentImpl
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.IrConstructorSymbol
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
+import org.jetbrains.kotlin.ir.symbols.impl.DescriptorlessExternalPackageFragmentSymbol
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.isInt
 import org.jetbrains.kotlin.ir.util.constructors
@@ -40,6 +45,7 @@ import org.jetbrains.kotlin.name.Name
 internal class RuntimeSymbols(
     private val pluginContext: IrPluginContext,
     private val finder: DeclarationFinder,
+    private val module: IrModuleFragment,
 ) {
     private fun classSymbol(fqName: String): IrClassSymbol =
         finder.findClass(ClassId.topLevel(FqName(fqName)))
@@ -131,6 +137,22 @@ internal class RuntimeSymbols(
     val synchronizedAnnotationConstructor: IrConstructorSymbol by lazy {
         classSymbol("kotlin.jvm.Synchronized").owner.constructors.single().symbol
     }
+    val monitorEnter: IrSimpleFunctionSymbol by lazy { monitorIntrinsic("monitorEnter") }
+    val monitorExit: IrSimpleFunctionSymbol by lazy { monitorIntrinsic("monitorExit") }
+
+    // The functions behind `kotlin.synchronized` are private in stdlib; the backend finds the intrinsic by name.
+    private fun monitorIntrinsic(name: String): IrSimpleFunctionSymbol =
+        pluginContext.irFactory.buildFun {
+            this.name = Name.identifier(name)
+            returnType = pluginContext.irBuiltIns.unitType
+        }.apply {
+            parent = monitorPackage
+            addValueParameter("monitor", pluginContext.irBuiltIns.anyType)
+        }.symbol
+
+    private val monitorPackage = IrExternalPackageFragmentImpl(
+        DescriptorlessExternalPackageFragmentSymbol(), FqName("kotlin.jvm.internal.unsafe"), module)
+
     val intDiv: IrSimpleFunctionSymbol by lazy { intOperator("div") }
     val intRem: IrSimpleFunctionSymbol by lazy { intOperator("rem") }
 

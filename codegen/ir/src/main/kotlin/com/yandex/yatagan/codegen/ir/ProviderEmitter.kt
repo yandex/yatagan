@@ -46,10 +46,12 @@ import org.jetbrains.kotlin.ir.builders.irGetObject
 import org.jetbrains.kotlin.ir.builders.irIfThen
 import org.jetbrains.kotlin.ir.builders.irIfThenElse
 import org.jetbrains.kotlin.ir.builders.irInt
+import org.jetbrains.kotlin.ir.builders.irIs
 import org.jetbrains.kotlin.ir.builders.irReturn
 import org.jetbrains.kotlin.ir.builders.irSet
 import org.jetbrains.kotlin.ir.builders.irSetField
 import org.jetbrains.kotlin.ir.builders.irTemporary
+import org.jetbrains.kotlin.ir.builders.irTry
 import org.jetbrains.kotlin.ir.builders.irWhen
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
@@ -151,43 +153,61 @@ internal fun ComponentTreeEmitter.buildProviderClass(state: GraphState, caching:
     return ProviderClass(constructor, delegateField, indexField, valueField, getFunction, getSlowFunction)
 }
 
-internal fun ComponentTreeEmitter.emitCachePair(state: GraphState, binding: Binding) {
-    val field = state.cacheFields.getValue(binding)
-    val fast = state.accessors.getValue(binding)
-    val slow = state.cacheSlowMethods[binding]
-    if (slow == null) {
-        emitCacheBody(state, binding, fast)
-        return
+internal fun ComponentTreeEmitter.buildLockClass(state: GraphState): IrClass {
+    val clazz = pluginContext.irFactory.buildClass {
+        origin = YataganIrOrigin
+        name = Name.identifier("UninitializedLock")
+        kind = ClassKind.CLASS
+        modality = Modality.FINAL
+        visibility = DescriptorVisibilities.PRIVATE
+    }.apply {
+        createThisReceiverParameter()
+        superTypes += irBuiltIns.anyType
     }
-
-    fast.body = builderFor(fast.symbol).irBlockBody {
-        val receiver = fast.dispatchReceiverParameter!!
-        val local = irTemporary(irGetField(irGet(receiver), field), nameHint = "local", isMutable = true)
-        +irIfThen(
-            irBuiltIns.unitType,
-            irEqualsNull(irGet(local)),
-            irSet(local, irCall(slow.symbol).apply { dispatchReceiver = irGet(receiver) }),
-        )
-        +irReturn(irCastIfNeeded(irGet(local), fast.returnType))
+    state.implClass.addChild(clazz)
+    clazz.addConstructor {
+        visibility = DescriptorVisibilities.PUBLIC
+        isPrimary = true
+        origin = YataganIrOrigin
+    }.apply {
+        body = builderFor(symbol).irBlockBody {
+            +irDelegatingConstructorCall(anyConstructor)
+            +IrInstanceInitializerCallImpl(startOffset, endOffset, clazz.symbol, irBuiltIns.unitType)
+        }
     }
-    emitCacheBody(state, binding, slow)
+    return clazz
 }
 
-private fun ComponentTreeEmitter.emitCacheBody(state: GraphState, binding: Binding, function: IrSimpleFunction) {
+internal fun ComponentTreeEmitter.emitCacheBody(state: GraphState, binding: Binding) {
     val field = state.cacheFields.getValue(binding)
-    function.body = builderFor(function.symbol).irBlockBody {
-        val receiver = function.dispatchReceiverParameter!!
+    val accessor = state.accessors.getValue(binding)
+    val lockType = state.lockClass?.takeIf { state.needsLock(binding) }?.defaultType
+    accessor.body = builderFor(accessor.symbol).irBlockBody {
+        val receiver = accessor.dispatchReceiverParameter!!
         val local = irTemporary(irGetField(irGet(receiver), field), nameHint = "local", isMutable = true)
-        +irIfThen(
-            irBuiltIns.unitType,
-            irEqualsNull(irGet(local)),
-            irBlock(resultType = irBuiltIns.unitType) {
-                threadAssertionCall(this, state)?.let { +it }
-                +irSet(local, creationExpression(this, state, binding, thisExpr = { irGet(receiver) }))
-                +irSetField(irGet(receiver), field, irGet(local))
-            },
-        )
-        +irReturn(irCastIfNeeded(irGet(local), function.returnType))
+        fun create() = irBlock(resultType = irBuiltIns.unitType) {
+            threadAssertionCall(this, state)?.let { +it }
+            +irSet(local, creationExpression(this, state, binding, thisExpr = { irGet(receiver) }))
+            +irSetField(irGet(receiver), field, irGet(local))
+        }
+        +if (lockType == null) {
+            irIfThen(irBuiltIns.unitType, irEqualsNull(irGet(local)), create())
+        } else {
+            irIfThen(irBuiltIns.unitType, irIs(irGet(local), lockType), irBlock(resultType = irBuiltIns.unitType) {
+                val lock = irTemporary(irGet(local), nameHint = "lock")
+                +irCall(symbols.monitorEnter).apply { arguments[0] = irGet(lock) }
+                +irTry(
+                    type = irBuiltIns.unitType,
+                    tryResult = irBlock(resultType = irBuiltIns.unitType) {
+                        +irSet(local, irGetField(irGet(receiver), field))
+                        +irIfThen(irBuiltIns.unitType, irIs(irGet(local), lockType), create())
+                    },
+                    catches = emptyList(),
+                    finallyExpression = irCall(symbols.monitorExit).apply { arguments[0] = irGet(lock) },
+                )
+            })
+        }
+        +irReturn(irCastIfNeeded(irGet(local), accessor.returnType))
     }
 }
 
@@ -329,12 +349,6 @@ internal fun ComponentTreeEmitter.emitOptionalAccessor(
                 )
             }
         }
-        val emptyCall = {
-            irCall(symbols.optionalEmpty.symbol).apply {
-                dispatchReceiver = irGetObject(symbols.optionalCompanion.symbol)
-                typeArguments[0] = irBuiltIns.anyType
-            }
-        }
         when (val scope = binding.conditionScope) {
             ConditionScope.Always -> +irReturn(ofCall())
 
@@ -342,13 +356,19 @@ internal fun ComponentTreeEmitter.emitOptionalAccessor(
                 accessor.returnType,
                 conditionExpression(this, state, thisExpr, scope),
                 ofCall(),
-                emptyCall(),
+                emptyOptional(this),
             ))
 
-            else -> +irReturn(emptyCall())
+            else -> +irReturn(emptyOptional(this))
         }
     }
 }
+
+internal fun ComponentTreeEmitter.emptyOptional(builder: IrBuilderWithScope): IrExpression =
+    builder.irCall(symbols.optionalEmpty.symbol).apply {
+        dispatchReceiver = builder.irGetObject(symbols.optionalCompanion.symbol)
+        typeArguments[0] = irBuiltIns.anyType
+    }
 
 internal fun IrBuilderWithScope.newProvider(
     provider: ProviderClass,
