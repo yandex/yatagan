@@ -21,12 +21,13 @@ import kotlin.random.Random
 
 /**
  * A graph of [classes] injectable classes: a tenth of them in the module of the components, the rest in its dependency.
- * Every fourth class is written in Java and every fifth one inherits from a type with several hundred members, the way
+ * Every [javaEvery]th class is written in Java (none if it is 0) and every fifth one inherits from a type with several hundred members, the way
  * Android views do. There is a conditional class for every two injectable ones.
  */
 internal class LargeGraph(
     private val classes: Int,
     private val roots: Int = 3,
+    private val javaEvery: Int = 4,
 ) {
     private val random = Random(42)
     private val modules = classes / 30
@@ -115,7 +116,7 @@ internal class LargeGraph(
     }
 
     private fun isInApp(index: Int) = index >= classes - classes / 10
-    private fun isJava(index: Int) = index % 4 == 3
+    private fun isJava(index: Int) = javaEvery > 0 && index % javaEvery == javaEvery - 1
     private fun isHeavy(index: Int) = index % 5 == 2
 
     private fun dependencies(index: Int): List<Int> =

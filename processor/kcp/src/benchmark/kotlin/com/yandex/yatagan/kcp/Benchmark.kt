@@ -36,16 +36,17 @@ private const val MaxSlotsPerSwitch = "yatagan.experimental.maxSlotsPerSwitch"
 /**
  * Compares the compilation of a generated [LargeGraph] with no processing, with KCP and with KSP.
  *
- * Arguments: `[classes] [iterations] [compare with KSP]`. The last iteration is the most representative one: JIT is warm by then, as it is
- * in the Gradle and Kotlin daemons.
+ * Arguments: `[classes] [iterations] [compare with KSP] [every Nth class in Java]`. The last iteration is the most representative
+ * one: JIT is warm by then, as it is in the Gradle and Kotlin daemons.
  */
 fun main(args: Array<String>) {
     val classes = args.getOrNull(0)?.toInt() ?: 3000
     val iterations = args.getOrNull(1)?.toInt() ?: 5
     val withKsp = args.getOrNull(2)?.toBoolean() ?: true
+    val javaEvery = args.getOrNull(3)?.toInt() ?: 4
     val directory = Files.createTempDirectory("yatagan-kcp-benchmark").toFile()
     try {
-        Benchmark(directory, classes, withKsp).run(iterations)
+        Benchmark(directory, classes, withKsp, javaEvery).run(iterations)
     } finally {
         directory.deleteRecursively()
     }
@@ -58,12 +59,13 @@ private class Benchmark(
     private val directory: File,
     private val classes: Int,
     private val withKsp: Boolean,
+    private val javaEvery: Int,
 ) {
     private val lib = IncrementalModule(directory.resolve("lib"))
     private val appSources = directory.resolve("app-src")
 
     fun run(iterations: Int) {
-        LargeGraph(classes).writeTo(lib = lib.source(""), app = appSources)
+        LargeGraph(classes, javaEvery = javaEvery).writeTo(lib = lib.source(""), app = appSources)
         lib.compileOrFail()
 
         repeat(iterations) { iteration ->
@@ -92,7 +94,7 @@ private class Benchmark(
                 println("iteration $iteration: KSP: $ksp; javac of its output: $javac")
             }
 
-            if (iteration == iterations - 1) {
+            if (iteration == iterations - 1 && kcpModule.source("bench/Node${classes - 4}.kt").exists()) {
                 val sibling = kcpModule.source("bench/Unrelated.kt")
                 sibling.writeText("package bench\n\nclass Unrelated")
                 measureIncremental("unrelated class added", kcpModule)
